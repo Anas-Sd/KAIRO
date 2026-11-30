@@ -313,16 +313,6 @@ fun ListItemDetailsBottomSheet(
                             fontWeight = FontWeight.Normal
                         )
                     } else {
-                        LinearProgressIndicator(
-                            progress = { subtaskProgressFloat },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp)),
-                            color = if (completedSubCount == totalSubCount) Color(0xFF10B981) else KairoPrimary,
-                            trackColor = KairoOutlineVariant.copy(alpha = 0.2f)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "$totalSubCount total subtasks • $activeSubCount active, $completedSubCount completed",
                             fontSize = 12.sp,
@@ -663,16 +653,6 @@ fun TaskListDetailsBottomSheet(
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
-
-                    LinearProgressIndicator(
-                        progress = { progressFloat },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
-                        color = if (listStats.completedCount == listStats.totalCount && listStats.totalCount > 0) Color(0xFF10B981) else KairoPrimary,
-                        trackColor = KairoOutlineVariant.copy(alpha = 0.2f)
-                    )
 
                     Spacer(modifier = Modifier.height(8.dp))
 

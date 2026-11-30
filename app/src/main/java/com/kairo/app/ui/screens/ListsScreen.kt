@@ -46,7 +46,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -1219,10 +1218,6 @@ private fun ListOverviewCard(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val isAllCompleted = stats.isCompleted
-    val progressFloat = if (stats.totalCount > 0) {
-        stats.completedCount.toFloat() / stats.totalCount.toFloat()
-    } else if (isAllCompleted) 1f else 0f
-
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (isBeingDragged) KairoSurfaceContainerHigh else KairoSurfaceContainer,
@@ -1325,70 +1320,13 @@ private fun ListOverviewCard(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = if (isLocked) "Protected • Locked" else "${stats.completedCount}/${stats.totalCount} completed",
+                            text = if (isLocked) "Protected • Locked" else "${stats.completedCount}/${stats.totalCount} completed · ${stats.progressPercentage}%",
                             fontSize = 12.sp,
                             color = if (isLocked) KairoPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    if (isLocked) {
-                        Surface(
-                            shape = RoundedCornerShape(100.dp),
-                            color = KairoPrimary.copy(alpha = 0.15f),
-                            border = BorderStroke(1.dp, KairoPrimary.copy(alpha = 0.4f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Lock,
-                                    contentDescription = null,
-                                    tint = KairoPrimary,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                Text(
-                                    text = "PIN",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = KairoPrimary
-                                )
-                            }
-                        }
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(100.dp),
-                            color = if (stats.progressPercentage == 100) Color(0xFF10B981).copy(alpha = 0.15f) else KairoPrimary.copy(alpha = 0.12f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (stats.progressPercentage == 100) Color(0xFF10B981).copy(alpha = 0.4f) else KairoPrimary.copy(alpha = 0.35f)
-                            )
-                        ) {
-                            Text(
-                                text = "${stats.progressPercentage}%",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (stats.progressPercentage == 100) Color(0xFF10B981) else KairoPrimary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                LinearProgressIndicator(
-                    progress = { if (isLocked) 1f else progressFloat },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = if (isLocked) KairoPrimary.copy(alpha = 0.45f) else if (stats.progressPercentage == 100) Color(0xFF10B981) else KairoPrimary,
-                    trackColor = KairoSurfaceContainerLow
-                )
             }
 
             Spacer(modifier = Modifier.width(6.dp))

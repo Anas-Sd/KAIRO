@@ -681,15 +681,7 @@ fun ListDetailScreen(
                             }
                         }
 
-                        // Progress bar in the header itself just below title and actions
-                        LinearProgressIndicator(
-                            progress = { headerProgressFloat },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp),
-                            color = if (headerPercentage == 100) Color(0xFF10B981) else KairoPrimary,
-                            trackColor = if (headerTotalCount > 0) KairoSurfaceContainerLow else Color.Transparent
-                        )
+                        // No progress bar in header
                     }
                 }
             }
@@ -1907,18 +1899,6 @@ private fun ParentListItemCard(
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                LinearProgressIndicator(
-                    progress = { progressFloat },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp)),
-                    color = if (percentage == 100) Color(0xFF10B981) else KairoPrimary,
-                    trackColor = KairoSurfaceContainerLow
-                )
             }
 
             Spacer(modifier = Modifier.width(6.dp))
