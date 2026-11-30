@@ -33,7 +33,8 @@ data class TaskList(
     val iconName: String = "list",
     val position: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val images: List<String> = emptyList()
 )
 
 data class ListItem(
@@ -50,7 +51,8 @@ data class ListItem(
     val position: Int = 0,
     val completedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val images: List<String> = emptyList()
 )
 
 data class ListWithStats(

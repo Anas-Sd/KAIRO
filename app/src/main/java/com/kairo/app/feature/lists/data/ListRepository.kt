@@ -62,6 +62,49 @@ object ListRepository {
         }
     }
 
+    private const val IMAGES_MARKER = "\n__IMAGES__:"
+
+    private fun parseNotesAndImages(rawNotes: String?): Pair<String?, List<String>> {
+        if (rawNotes.isNullOrBlank()) return Pair(null, emptyList())
+        val idx = rawNotes.indexOf(IMAGES_MARKER)
+        if (idx != -1) {
+            val cleanNotes = rawNotes.substring(0, idx).trim().takeIf { it.isNotBlank() }
+            val jsonStr = rawNotes.substring(idx + IMAGES_MARKER.length).trim()
+            val images = try {
+                val array = JSONArray(jsonStr)
+                (0 until array.length()).map { array.getString(it) }
+            } catch (e: Exception) {
+                emptyList()
+            }
+            return Pair(cleanNotes, images)
+        }
+        if (rawNotes.startsWith("__IMAGES__:")) {
+            val jsonStr = rawNotes.removePrefix("__IMAGES__:").trim()
+            val images = try {
+                val array = JSONArray(jsonStr)
+                (0 until array.length()).map { array.getString(it) }
+            } catch (e: Exception) {
+                emptyList()
+            }
+            return Pair(null, images)
+        }
+        return Pair(rawNotes, emptyList())
+    }
+
+    private fun serializeNotesAndImages(notes: String?, images: List<String>): String? {
+        val cleanNotes = notes?.trim() ?: ""
+        if (images.isEmpty()) {
+            return cleanNotes.takeIf { it.isNotBlank() }
+        }
+        val array = JSONArray()
+        images.forEach { array.put(it) }
+        return if (cleanNotes.isNotBlank()) {
+            cleanNotes + IMAGES_MARKER + array.toString()
+        } else {
+            "__IMAGES__:" + array.toString()
+        }
+    }
+
     private fun getUserCodeSafe(): String {
         return runCatching { AuthManager.getUserCode() }.getOrNull()?.takeIf { it.isNotBlank() } ?: "DEFAULT"
     }
@@ -83,7 +126,7 @@ object ListRepository {
         parentId = parentId,
         title = title,
         iconName = iconName,
-        notes = notes,
+        notes = serializeNotesAndImages(notes, images),
         targetDate = targetDate,
         targetDateMillis = targetDateMillis,
         isCompleted = isCompleted,
@@ -103,6 +146,7 @@ object ListRepository {
             if (listsResult.isSuccess) {
                 val dtoList = listsResult.getOrNull().orEmpty()
                 val remoteLists = dtoList.map { dto ->
+                    val existing = _lists.value.find { it.id == dto.id }
                     TaskList(
                         id = dto.id,
                         userCode = dto.userCode,
@@ -110,7 +154,8 @@ object ListRepository {
                         iconName = dto.iconName,
                         position = dto.position,
                         createdAt = dto.createdAt,
-                        updatedAt = dto.updatedAt
+                        updatedAt = dto.updatedAt,
+                        images = existing?.images ?: emptyList()
                     )
                 }.sortedBy { it.position }
 
@@ -127,6 +172,9 @@ object ListRepository {
             if (itemsResult.isSuccess) {
                 val dtoList = itemsResult.getOrNull().orEmpty()
                 val remoteItems = dtoList.map { dto ->
+                    val (cleanNotes, parsedImages) = parseNotesAndImages(dto.notes)
+                    val existing = _items.value.find { it.id == dto.id }
+                    val finalImages = (existing?.images.orEmpty() + parsedImages).distinct()
                     ListItem(
                         id = dto.id,
                         userCode = dto.userCode,
@@ -134,7 +182,8 @@ object ListRepository {
                         parentId = dto.parentId,
                         title = dto.title,
                         iconName = dto.iconName,
-                        notes = dto.notes,
+                        notes = cleanNotes,
+                        images = finalImages,
                         targetDate = dto.targetDate,
                         targetDateMillis = dto.targetDateMillis,
                         isCompleted = dto.isCompleted,
@@ -186,6 +235,8 @@ object ListRepository {
                 val array = JSONArray(listsJson)
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
+                    val imgArray = obj.optJSONArray("images")
+                    val listImages = if (imgArray != null) (0 until imgArray.length()).map { imgArray.getString(it) } else emptyList()
                     loadedLists.add(
                         TaskList(
                             id = obj.getString("id"),
@@ -193,7 +244,8 @@ object ListRepository {
                             iconName = obj.optString("icon_name", "list"),
                             position = obj.optInt("position", i),
                             createdAt = obj.optLong("created_at", System.currentTimeMillis()),
-                            updatedAt = obj.optLong("updated_at", System.currentTimeMillis())
+                            updatedAt = obj.optLong("updated_at", System.currentTimeMillis()),
+                            images = listImages
                         )
                     )
                 }
@@ -204,6 +256,12 @@ object ListRepository {
                 val array = JSONArray(itemsJson)
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
+                    val rawNotes = if (obj.has("notes") && !obj.isNull("notes")) obj.getString("notes") else null
+                    val (cleanNotes, noteImages) = parseNotesAndImages(rawNotes)
+                    val itemImgArray = obj.optJSONArray("images")
+                    val diskImages = if (itemImgArray != null) (0 until itemImgArray.length()).map { itemImgArray.getString(it) } else emptyList()
+                    val allItemImages = (diskImages + noteImages).distinct()
+
                     loadedItems.add(
                         ListItem(
                             id = obj.getString("id"),
@@ -211,7 +269,8 @@ object ListRepository {
                             parentId = if (obj.has("parent_id") && !obj.isNull("parent_id")) obj.getString("parent_id") else null,
                             title = obj.getString("title"),
                             iconName = obj.optString("icon_name", "list"),
-                            notes = if (obj.has("notes") && !obj.isNull("notes")) obj.getString("notes") else null,
+                            notes = cleanNotes,
+                            images = allItemImages,
                             targetDate = if (obj.has("target_date") && !obj.isNull("target_date")) obj.getString("target_date") else null,
                             targetDateMillis = if (obj.has("target_date_millis") && !obj.isNull("target_date_millis")) obj.getLong("target_date_millis") else null,
                             isCompleted = obj.optBoolean("is_completed", false),
@@ -255,6 +314,9 @@ object ListRepository {
                             put("position", list.position)
                             put("created_at", list.createdAt)
                             put("updated_at", list.updatedAt)
+                            val imgArr = JSONArray()
+                            list.images.forEach { imgArr.put(it) }
+                            put("images", imgArr)
                         }
                     )
                 }
@@ -277,6 +339,9 @@ object ListRepository {
                             put("completed_at", item.completedAt)
                             put("created_at", item.createdAt)
                             put("updated_at", item.updatedAt)
+                            val imgArr = JSONArray()
+                            item.images.forEach { imgArr.put(it) }
+                            put("images", imgArr)
                         }
                     )
                 }
