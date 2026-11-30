@@ -9,7 +9,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -40,11 +39,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kairo.app.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.cos
@@ -59,7 +56,6 @@ fun KairoSplashScreen(
     val dialRotation = remember { Animatable(0f) }
     val frameProgress = remember { Animatable(0f) }
     val sandProgress = remember { Animatable(0f) }
-    val logoCrossfade = remember { Animatable(0f) }
     val textAlpha = remember { Animatable(0f) }
     val overallAlpha = remember { Animatable(1f) }
 
@@ -93,7 +89,7 @@ fun KairoSplashScreen(
         // 3. Falling sand stream begins pouring through hourglass neck
         delay(350)
         launch {
-            sandProgress.animateTo(1f, animationSpec = tween(2000, easing = LinearEasing))
+            sandProgress.animateTo(1f, animationSpec = tween(2200, easing = LinearEasing))
         }
 
         // 4. Typography appears
@@ -102,14 +98,8 @@ fun KairoSplashScreen(
             textAlpha.animateTo(1f, animationSpec = tween(700, easing = FastOutSlowInEasing))
         }
 
-        // 5. High-res logo smoothly crossfades in
-        delay(800)
-        launch {
-            logoCrossfade.animateTo(1f, animationSpec = tween(800, easing = FastOutSlowInEasing))
-        }
-
-        // 6. Complete and fade out
-        delay(650)
+        // 5. Complete and fade out smoothly (no square image pop)
+        delay(1400)
         overallAlpha.animateTo(0f, animationSpec = tween(450, easing = FastOutSlowInEasing))
         onAnimationFinished()
     }
@@ -146,12 +136,11 @@ fun KairoSplashScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Main Kinetic Canvas & Logo Stack
+            // Main Kinetic Canvas: pure vector assembly (No square enclosure, no square popup!)
             Box(
                 modifier = Modifier.size(320.dp),
                 contentAlignment = Alignment.Center
             ) {
-                // Kinetic procedural animation (spinning dial, drawing K frame, falling purple sand)
                 Canvas(
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -204,83 +193,87 @@ fun KairoSplashScreen(
                     }
 
                     // -------------------------------------------------------------
-                    // 2. Geometric "K" / Hourglass Proper Lines Drawing
+                    // 2. Pure "K" & Hourglass Geometry (No Square Frame Box!)
                     // -------------------------------------------------------------
                     val fp = frameProgress.value
                     if (fp > 0f) {
-                        val kLeft = cx - 62f * density
-                        val kRight = cx + 62f * density
-                        val kTop = cy - 70f * density
-                        val kBottom = cy + 70f * density
-                        val waistX = cx - 2f * density
+                        val kLeft = cx - 56f * density
+                        val topY = cy - 66f * density
+                        val bottomY = cy + 66f * density
+                        val waistX = cx - 4f * density
                         val waistY = cy
+                        val armRightX = cx + 58f * density
 
                         // Left vertical spine: metallic frame + neon green stripe
                         val leftProgress = (fp * 1.4f).coerceAtMost(1f)
                         drawLine(
                             color = Color(0xFF383742),
-                            start = Offset(kLeft, kTop),
-                            end = Offset(kLeft, kTop + (kBottom - kTop) * leftProgress),
-                            strokeWidth = 6f * density
+                            start = Offset(kLeft, topY),
+                            end = Offset(kLeft, topY + (bottomY - topY) * leftProgress),
+                            strokeWidth = 5f * density
                         )
                         drawLine(
                             color = Color(0xFF00FF9D),
-                            start = Offset(kLeft - 2f * density, kTop),
-                            end = Offset(kLeft - 2f * density, kTop + (kBottom - kTop) * leftProgress),
+                            start = Offset(kLeft - 2f * density, topY),
+                            end = Offset(kLeft - 2f * density, topY + (bottomY - topY) * leftProgress),
                             strokeWidth = 2.5f * density
                         )
 
-                        // Top and Bottom Horizontal Rails
+                        // Narrow bulb caps (NOT a square box!)
                         if (fp > 0.2f) {
-                            val railProgress = ((fp - 0.2f) * 1.7f).coerceAtMost(1f)
+                            val capProgress = ((fp - 0.2f) * 1.7f).coerceAtMost(1f)
+                            val capHalf = 36f * density * capProgress
                             val railColor = Color(0xFF474556)
+
+                            // Top bulb cap
                             drawLine(
                                 color = railColor,
-                                start = Offset(kLeft, kTop),
-                                end = Offset(kLeft + (kRight - kLeft) * railProgress, kTop),
-                                strokeWidth = 5f * density
+                                start = Offset(cx - capHalf, topY),
+                                end = Offset(cx + capHalf, topY),
+                                strokeWidth = 4f * density
                             )
+                            // Bottom bulb cap
                             drawLine(
                                 color = railColor,
-                                start = Offset(kLeft, kBottom),
-                                end = Offset(kLeft + (kRight - kLeft) * railProgress, kBottom),
-                                strokeWidth = 5f * density
+                                start = Offset(cx - capHalf, bottomY),
+                                end = Offset(cx + capHalf, bottomY),
+                                strokeWidth = 4f * density
                             )
                         }
 
                         // Diagonal K Arms: meeting cleanly at waist
                         if (fp > 0.35f) {
                             val armProg = ((fp - 0.35f) * 1.8f).coerceAtMost(1f)
-                            val armColor = Color(0xFF524F64)
+                            val armColor = Color(0xFF5A45FF)
 
                             // Upper K Arm: waist to top-right
                             drawLine(
                                 color = armColor,
                                 start = Offset(waistX, waistY),
-                                end = Offset(waistX + (kRight - waistX) * armProg, waistY + (kTop - waistY) * armProg),
-                                strokeWidth = 5f * density
+                                end = Offset(waistX + (armRightX - waistX) * armProg, waistY + (topY - waistY) * armProg),
+                                strokeWidth = 4.5f * density
                             )
 
                             // Lower K Arm: waist to bottom-right
                             drawLine(
                                 color = armColor,
                                 start = Offset(waistX, waistY),
-                                end = Offset(waistX + (kRight - waistX) * armProg, waistY + (kBottom - waistY) * armProg),
-                                strokeWidth = 5f * density
+                                end = Offset(waistX + (armRightX - waistX) * armProg, waistY + (bottomY - waistY) * armProg),
+                                strokeWidth = 4.5f * density
                             )
 
-                            // Curved glass wall contours
-                            val glassColor = Color(0xFFC084FC).copy(alpha = 0.40f)
+                            // Curved glass wall contours (soft lavender)
+                            val glassColor = Color(0xFFC084FC).copy(alpha = 0.45f)
                             val pathTopGlass = Path().apply {
-                                moveTo(kLeft + 6f * density, kTop + 4f * density)
-                                quadraticTo(cx - 28f * density, cy - 35f * density, waistX, waistY)
+                                moveTo(cx - 34f * density, topY + 2f * density)
+                                quadraticTo(cx - 24f * density, cy - 30f * density, waistX, waistY)
                             }
                             val pathBottomGlass = Path().apply {
-                                moveTo(kLeft + 6f * density, kBottom - 4f * density)
-                                quadraticTo(cx - 28f * density, cy + 35f * density, waistX, waistY)
+                                moveTo(cx - 34f * density, bottomY - 2f * density)
+                                quadraticTo(cx - 24f * density, cy + 30f * density, waistX, waistY)
                             }
-                            drawPath(path = pathTopGlass, color = glassColor, style = Stroke(width = 1.8f * density))
-                            drawPath(path = pathBottomGlass, color = glassColor, style = Stroke(width = 1.8f * density))
+                            drawPath(path = pathTopGlass, color = glassColor, style = Stroke(width = 1.6f * density))
+                            drawPath(path = pathBottomGlass, color = glassColor, style = Stroke(width = 1.6f * density))
                         }
                     }
 
@@ -294,13 +287,13 @@ fun KairoSplashScreen(
                         val glassBottomY = cy + 62f * density
 
                         // Top chamber purple sand (draining)
-                        val topFill = (32f * (1f - sp * 0.88f)).coerceAtLeast(3f) * density
+                        val topFill = (30f * (1f - sp * 0.90f)).coerceAtLeast(2f) * density
                         val topSandPath = Path().apply {
-                            moveTo(cx - 34f * density, glassTopY + (32f * density - topFill))
-                            quadraticTo(cx, glassTopY + (32f * density - topFill) + 8f * density, cx + 34f * density, glassTopY + (32f * density - topFill))
-                            quadraticTo(cx + 18f * density, cy - 20f * density, cx + 5f * density, glassWaistY - 3f * density)
-                            lineTo(cx - 5f * density, glassWaistY - 3f * density)
-                            quadraticTo(cx - 18f * density, cy - 20f * density, cx - 34f * density, glassTopY + (32f * density - topFill))
+                            moveTo(cx - 32f * density, glassTopY + (30f * density - topFill))
+                            quadraticTo(cx, glassTopY + (30f * density - topFill) + 6f * density, cx + 32f * density, glassTopY + (30f * density - topFill))
+                            quadraticTo(cx + 18f * density, cy - 18f * density, cx + 4f * density, glassWaistY - 3f * density)
+                            lineTo(cx - 4f * density, glassWaistY - 3f * density)
+                            quadraticTo(cx - 18f * density, cy - 18f * density, cx - 32f * density, glassTopY + (30f * density - topFill))
                             close()
                         }
                         drawPath(
@@ -316,17 +309,17 @@ fun KairoSplashScreen(
                         if (sp < 0.98f) {
                             drawLine(
                                 color = Color(0xFFE9D5FF),
-                                start = Offset(cx, glassWaistY - 4f * density),
+                                start = Offset(cx, glassWaistY - 3f * density),
                                 end = Offset(cx, glassBottomY - 8f * density),
                                 strokeWidth = 2.2f * density
                             )
                         }
 
-                        // Bottom chamber purple sand mound (rising)
-                        val bottomFill = (32f * sp).coerceAtMost(30f) * density
+                        // Bottom chamber purple sand mound (rising organically)
+                        val bottomFill = (30f * sp).coerceAtMost(28f) * density
                         val bottomSandPath = Path().apply {
-                            moveTo(cx - 40f * density, glassBottomY)
-                            quadraticTo(cx, glassBottomY - bottomFill - 6f * density, cx + 40f * density, glassBottomY)
+                            moveTo(cx - 36f * density, glassBottomY)
+                            quadraticTo(cx, glassBottomY - bottomFill - 5f * density, cx + 36f * density, glassBottomY)
                             close()
                         }
                         drawPath(
@@ -338,17 +331,6 @@ fun KairoSplashScreen(
                             )
                         )
                     }
-                }
-
-                // Smooth final crossfade to high-res official logo
-                if (logoCrossfade.value > 0f) {
-                    Image(
-                        painter = painterResource(id = R.drawable.kairo_logo),
-                        contentDescription = "KAIRO Logo",
-                        modifier = Modifier
-                            .size(240.dp)
-                            .alpha(logoCrossfade.value)
-                    )
                 }
             }
 
