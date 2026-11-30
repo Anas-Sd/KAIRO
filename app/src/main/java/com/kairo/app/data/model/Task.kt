@@ -27,6 +27,7 @@ data class Task(
     val location: String? = null,
     val attachmentName: String? = null,
     val attachmentUri: String? = null,
+    val images: List<String> = emptyList(),
     val isCompleted: Boolean = false,
     val section: TaskSection = TaskSection.TODAY,
     val createdAt: Long = System.currentTimeMillis(),

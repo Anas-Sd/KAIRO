@@ -1071,6 +1071,22 @@ object TaskRepository {
         return _tasks.value.firstOrNull { it.id == taskId } ?: runCatching { if (KairoApplication.isInitialized) localDb.getTaskById(taskId) else null }.getOrNull()
     }
 
+    fun attachImagesToTask(taskId: String, newImages: List<String>) {
+        val task = getTaskById(taskId) ?: return
+        val combined = task.images + newImages
+        val updated = task.copy(images = combined, updatedAt = System.currentTimeMillis())
+        updateTask(updated)
+    }
+
+    fun removeTaskImage(taskId: String, index: Int) {
+        val task = getTaskById(taskId) ?: return
+        val updated = task.copy(
+            images = task.images.filterIndexed { i, _ -> i != index },
+            updatedAt = System.currentTimeMillis()
+        )
+        updateTask(updated)
+    }
+
     fun getAllTasks(): List<Task> {
         return _tasks.value
     }

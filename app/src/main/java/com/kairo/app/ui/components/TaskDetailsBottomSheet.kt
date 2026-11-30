@@ -3,27 +3,37 @@ package com.kairo.app.ui.components
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
@@ -31,6 +41,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
@@ -54,7 +65,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +81,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.kairo.app.data.local.LocalTaskDatabase
 import com.kairo.app.data.model.Priority
 import com.kairo.app.data.model.Task
@@ -116,6 +131,25 @@ fun TaskDetailsBottomSheet(
     }
 
     val loadedImageBitmap = rememberImageBitmap(context, task.attachmentUri)
+
+    var lightboxIndex by remember { mutableIntStateOf(-1) }
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetMultipleContents()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            val newBase64s = uris.mapNotNull { uri ->
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val bytes = stream.readBytes()
+                        "data:image/jpeg;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    }
+                }.getOrNull()
+            }
+            if (newBase64s.isNotEmpty()) {
+                TaskRepository.getInstance().attachImagesToTask(task.id, newBase64s)
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -998,6 +1032,90 @@ fun TaskDetailsBottomSheet(
                                     color = Color(0xFF918EA2)
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            // Section: Task Images
+            Spacer(modifier = Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(imageVector = Icons.Default.Image, contentDescription = null, tint = KairoPrimary, modifier = Modifier.size(14.dp))
+                    Text(text = "IMAGES (${task.images.size})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF918EA2), letterSpacing = 0.8.sp)
+                }
+                IconButton(onClick = { imagePickerLauncher.launch("image/*") }, modifier = Modifier.size(28.dp)) {
+                    Icon(imageVector = Icons.Default.Add, contentDescription = "Add images", tint = KairoPrimary, modifier = Modifier.size(18.dp))
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            if (task.images.isEmpty()) {
+                Text(text = "No images attached. Tap + to add.", fontSize = 12.sp, color = Color(0xFF918EA2), modifier = Modifier.padding(bottom = 4.dp))
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(((task.images.size + 2) / 3 * 110).dp.coerceAtMost(340.dp))
+                ) {
+                    itemsIndexed(task.images) { idx, base64Str ->
+                        val bmp = remember(base64Str) {
+                            runCatching {
+                                val raw = if (base64Str.contains(",")) base64Str.substringAfter(",") else base64Str
+                                val bytes = android.util.Base64.decode(raw, android.util.Base64.DEFAULT)
+                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                            }.getOrNull()
+                        }
+                        Box(
+                            modifier = Modifier
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF1C1C20))
+                                .clickable { lightboxIndex = idx }
+                        ) {
+                            if (bmp != null) {
+                                Image(bitmap = bmp, contentDescription = "Task image ${idx + 1}", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            }
+                            // Delete X button
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(20.dp)
+                                    .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                                    .clickable { TaskRepository.getInstance().removeTaskImage(task.id, idx) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(imageVector = Icons.Default.Close, contentDescription = "Remove", tint = Color.White, modifier = Modifier.size(12.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Lightbox dialog
+            if (lightboxIndex >= 0 && lightboxIndex < task.images.size) {
+                Dialog(onDismissRequest = { lightboxIndex = -1 }) {
+                    val base64Str = task.images[lightboxIndex]
+                    val bmp = remember(base64Str) {
+                        runCatching {
+                            val raw = if (base64Str.contains(",")) base64Str.substringAfter(",") else base64Str
+                            val bytes = android.util.Base64.decode(raw, android.util.Base64.DEFAULT)
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                        }.getOrNull()
+                    }
+                    Box(modifier = Modifier.fillMaxSize().clickable { lightboxIndex = -1 }, contentAlignment = Alignment.Center) {
+                        if (bmp != null) {
+                            Image(bitmap = bmp, contentDescription = "Fullscreen image", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)))
+                        }
+                        IconButton(onClick = { lightboxIndex = -1 }, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).background(Color.Black.copy(alpha = 0.6f), CircleShape)) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                         }
                     }
                 }

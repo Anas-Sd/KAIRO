@@ -318,6 +318,37 @@ class LocalTaskDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         return tasks
     }
 
+    private fun parseTaskNotesAndImages(rawNotes: String?): Pair<String?, List<String>> {
+        if (rawNotes == null) return Pair(null, emptyList())
+        val marker = "\n__IMAGES__:"
+        val idx = rawNotes.indexOf(marker)
+        if (idx >= 0) {
+            val notes = rawNotes.substring(0, idx).trim().ifBlank { null }
+            val json = rawNotes.substring(idx + marker.length).trim()
+            val images = try {
+                val arr = org.json.JSONArray(json)
+                (0 until arr.length()).map { arr.getString(it) }
+            } catch (e: Exception) { emptyList() }
+            return Pair(notes, images)
+        }
+        if (rawNotes.startsWith("__IMAGES__:")) {
+            val json = rawNotes.substring("__IMAGES__:".length).trim()
+            val images = try {
+                val arr = org.json.JSONArray(json)
+                (0 until arr.length()).map { arr.getString(it) }
+            } catch (e: Exception) { emptyList() }
+            return Pair(null, images)
+        }
+        return Pair(rawNotes, emptyList())
+    }
+
+    private fun serializeTaskNotesAndImages(notes: String?, images: List<String>): String? {
+        val clean = notes?.trim()?.ifBlank { null }
+        if (images.isEmpty()) return clean
+        val marker = "\n__IMAGES__:"
+        return (if (clean != null) "$clean$marker" else "__IMAGES__:") + org.json.JSONArray(images).toString()
+    }
+
     private fun parseTaskFromCursor(cursor: android.database.Cursor): Task {
         val colId = cursor.getColumnIndex(COL_ID)
         val colTitle = cursor.getColumnIndex(COL_TITLE)
@@ -346,10 +377,13 @@ class LocalTaskDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         val colRadius = cursor.getColumnIndex(COL_LOCATION_RADIUS)
         val colSnooze = cursor.getColumnIndex(COL_SNOOZE_UNTIL_MILLIS)
 
+        val rawNotes = if (colNotes >= 0 && !cursor.isNull(colNotes)) cursor.getString(colNotes) else null
+        val (parsedNotes, parsedImages) = parseTaskNotesAndImages(rawNotes)
+
         return Task(
             id = if (colId >= 0) cursor.getString(colId) else java.util.UUID.randomUUID().toString(),
             title = if (colTitle >= 0) cursor.getString(colTitle) else "",
-            notes = if (colNotes >= 0 && !cursor.isNull(colNotes)) cursor.getString(colNotes) else null,
+            notes = parsedNotes,
             priority = if (colPriority >= 0 && !cursor.isNull(colPriority)) {
                 runCatching { Priority.valueOf(cursor.getString(colPriority)) }.getOrDefault(Priority.LOW)
             } else Priority.LOW,
@@ -359,6 +393,7 @@ class LocalTaskDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_N
             location = if (colLocation >= 0 && !cursor.isNull(colLocation)) cursor.getString(colLocation) else null,
             attachmentName = if (colAttName >= 0 && !cursor.isNull(colAttName)) cursor.getString(colAttName) else null,
             attachmentUri = if (colAttUri >= 0 && !cursor.isNull(colAttUri)) cursor.getString(colAttUri) else null,
+            images = parsedImages,
             isCompleted = colIsCompleted >= 0 && cursor.getInt(colIsCompleted) == 1,
             section = if (colSection >= 0 && !cursor.isNull(colSection)) {
                 runCatching { TaskSection.valueOf(cursor.getString(colSection)) }.getOrDefault(TaskSection.TODAY)
@@ -434,7 +469,7 @@ class LocalTaskDatabase(context: Context) : SQLiteOpenHelper(context, DATABASE_N
         val values = ContentValues().apply {
             put(COL_ID, task.id)
             put(COL_TITLE, task.title)
-            put(COL_NOTES, task.notes)
+            put(COL_NOTES, serializeTaskNotesAndImages(task.notes, task.images))
             put(COL_PRIORITY, task.priority.name)
             put(COL_DUE_DATE, task.dueDate)
             put(COL_DUE_DATE_MILLIS, task.dueDateMillis)
