@@ -3,7 +3,7 @@ package com.kairo.app.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kairo.app.KairoApplication
-import com.kairo.app.alarm.AlarmScheduler
+import com.kairo.app.feature.tasks.alarm.AlarmScheduler
 import com.kairo.app.data.model.DateFilter
 import com.kairo.app.data.model.FilterCriteria
 import com.kairo.app.data.model.Priority
@@ -156,6 +156,19 @@ class TaskViewModel(
         if (task.dueDate.contains("Yesterday", ignoreCase = true)) return true
 
         val now = System.currentTimeMillis()
+
+        // Recurring tasks are NEVER overdue — they always have a valid future occurrence.
+        // The processOverdueRecurringTasks() rollover handles advancing them.
+        // If the master's stored dueDate is in the past, let the rollover fix it;
+        // don't show it as overdue while waiting for the rollover cycle.
+        if (!task.repeatType.isNullOrBlank() && !task.repeatType.equals("NONE", ignoreCase = true)) {
+            val nextFuture = AlarmScheduler.calculateNextFutureTriggerMillis(
+                task.dueTime, task.repeatType, task.repeatDays, task.repeatDates, now
+            )
+            // If there's any upcoming occurrence, it belongs in TODAY/TOMORROW/UPCOMING
+            return nextFuture == null
+        }
+
         val trigger = AlarmScheduler.calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis)
         if (trigger != null && trigger < now) {
             return true
@@ -182,6 +195,7 @@ class TaskViewModel(
         if (task.dueDate.contains("Tomorrow", ignoreCase = true) ||
             task.dueDate.contains("Yesterday", ignoreCase = true)) return false
 
+        val now = System.currentTimeMillis()
         val todayStart = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
@@ -191,6 +205,14 @@ class TaskViewModel(
         val todayEnd = todayStart + 86400000L
 
         if (task.dueDate.contains("Today", ignoreCase = true)) return true
+
+        // For recurring tasks, check whether the NEXT future occurrence is today
+        if (!task.repeatType.isNullOrBlank() && !task.repeatType.equals("NONE", ignoreCase = true)) {
+            val nextFuture = AlarmScheduler.calculateNextFutureTriggerMillis(
+                task.dueTime, task.repeatType, task.repeatDays, task.repeatDates, now
+            ) ?: return false
+            return nextFuture in todayStart until todayEnd
+        }
 
         if (task.dueDate.isNotBlank() || task.dueDateMillis != null) {
             val taskDue = getEffectiveDueDateMillis(task)
@@ -206,6 +228,7 @@ class TaskViewModel(
         if (isOverdue(task)) return false
         if (task.dueDate.contains("Tomorrow", ignoreCase = true)) return true
 
+        val now = System.currentTimeMillis()
         val tomorrowCal = Calendar.getInstance().apply {
             add(Calendar.DAY_OF_YEAR, 1)
             set(Calendar.HOUR_OF_DAY, 0)
@@ -222,6 +245,14 @@ class TaskViewModel(
             set(Calendar.MILLISECOND, 0)
         }
         val tomorrowEnd = dayAfterCal.timeInMillis
+
+        // For recurring tasks, check whether the NEXT future occurrence is tomorrow
+        if (!task.repeatType.isNullOrBlank() && !task.repeatType.equals("NONE", ignoreCase = true)) {
+            val nextFuture = AlarmScheduler.calculateNextFutureTriggerMillis(
+                task.dueTime, task.repeatType, task.repeatDays, task.repeatDates, now
+            ) ?: return false
+            return nextFuture in tomorrowStart until tomorrowEnd
+        }
 
         if (task.dueDate.isNotBlank() || task.dueDateMillis != null) {
             val taskDue = getEffectiveDueDateMillis(task)

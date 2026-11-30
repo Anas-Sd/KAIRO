@@ -974,12 +974,10 @@ object TaskRepository {
                 return@filter false
             }
             val dueMillis = task.dueDateMillis ?: com.kairo.app.ui.utils.DateUtils.parseDueDateMillis(task.dueDate)
-            val dueCal = Calendar.getInstance().apply { timeInMillis = dueMillis }
-            val isDayMatching = com.kairo.app.feature.tasks.alarm.AlarmScheduler.isCalendarDayMatchingRecurrence(
-                dueCal, task.repeatType, task.repeatDays, task.repeatDates
-            )
-            val trigger = com.kairo.app.feature.tasks.alarm.AlarmScheduler.calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis)
-            dueMillis < todayStart || (trigger != null && trigger < now) || !isDayMatching
+            // Only process if the master's stored due date is strictly BEFORE today (past calendar day).
+            // We deliberately do NOT trigger on same-day tasks whose alarm time just passed —
+            // those are still "today" and should not be snapshotted as missed until the day ends.
+            dueMillis < todayStart
         }
 
         if (overdueRecurring.isEmpty()) return 0
@@ -997,8 +995,9 @@ object TaskRepository {
             val pastTrigger = com.kairo.app.feature.tasks.alarm.AlarmScheduler.calculateTriggerMillis(target.dueDate, target.dueTime, target.dueDateMillis)
             val snapshotId = "snapshot_${target.id}_$pastMillis"
 
-            // 1. Snapshot as MISSED only if it was actually a scheduled occurrence day that passed
-            if (isDayMatching && (pastMillis < todayStart || (pastTrigger != null && pastTrigger < now))) {
+            // 1. Snapshot as MISSED only if it was a scheduled occurrence day that is STRICTLY in a past calendar day.
+            // We never snapshot same-day tasks — a task at 23:50 that hasn't rung yet today is not missed.
+            if (isDayMatching && pastMillis < todayStart) {
                 if (allTasks.none { it.id == snapshotId } && newSnapshots.none { it.id == snapshotId }) {
                     val missedSnapshot = target.copy(
                         id = snapshotId,
