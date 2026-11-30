@@ -73,20 +73,27 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             KAIROTheme {
-                val session by AuthFeatureFacade.sessionState.collectAsState()
-                val hasOverlay = FullScreenAlarmPermissionManager.hasOverlayPermission(this@MainActivity)
-                val hasFullScreenIntent = FullScreenAlarmPermissionManager.hasFullScreenIntentPermission(this@MainActivity)
-                var showOverlayPrompt by remember {
-                    mutableStateOf(!hasOverlay || !hasFullScreenIntent)
-                }
+                var showSplashScreen by remember { mutableStateOf(true) }
 
-                if (session == null) {
-                    AuthFeatureFacade.LoginView()
+                if (showSplashScreen) {
+                    com.kairo.app.ui.screens.KairoSplashScreen(
+                        onAnimationFinished = { showSplashScreen = false }
+                    )
                 } else {
-                    MainScreen()
-                }
+                    val session by AuthFeatureFacade.sessionState.collectAsState()
+                    val hasOverlay = FullScreenAlarmPermissionManager.hasOverlayPermission(this@MainActivity)
+                    val hasFullScreenIntent = FullScreenAlarmPermissionManager.hasFullScreenIntentPermission(this@MainActivity)
+                    var showOverlayPrompt by remember {
+                        mutableStateOf(!hasOverlay || !hasFullScreenIntent)
+                    }
 
-                if (showOverlayPrompt) {
+                    if (session == null) {
+                        AuthFeatureFacade.LoginView()
+                    } else {
+                        MainScreen()
+                    }
+
+                    if (showOverlayPrompt) {
                     AlertDialog(
                         onDismissRequest = { showOverlayPrompt = false },
                         icon = {
@@ -137,6 +144,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
     }
 
     private fun requestAppPermissions() {
