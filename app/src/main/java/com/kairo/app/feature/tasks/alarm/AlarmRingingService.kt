@@ -11,6 +11,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.Uri
@@ -34,9 +36,10 @@ open class AlarmRingingService : Service() {
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var currentTaskId: String? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
 
     companion object {
-        const val CHANNEL_ID = "kairo_alarm_fullscreen_channel_v7"
+        const val CHANNEL_ID = "kairo_alarm_fullscreen_channel_v8"
         const val NOTIFICATION_ID = 20261001
 
         const val ACTION_START_RINGING = "com.kairo.app.ACTION_START_RINGING"
@@ -132,6 +135,7 @@ open class AlarmRingingService : Service() {
                 notificationManager.deleteNotificationChannel("kairo_alarm_fullscreen_channel_v4")
                 notificationManager.deleteNotificationChannel("kairo_alarm_fullscreen_channel_v5")
                 notificationManager.deleteNotificationChannel("kairo_alarm_fullscreen_channel_v6")
+                notificationManager.deleteNotificationChannel("kairo_alarm_fullscreen_channel_v7")
             }
             notificationManager.createNotificationChannel(channel)
         }
@@ -388,6 +392,39 @@ open class AlarmRingingService : Service() {
             }
 
             player.prepare()
+
+            // Request exclusive audio focus & boost STREAM_ALARM volume to 80% before playing
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (audioManager != null) {
+                try {
+                    val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                    val targetVol = (maxVol * 0.8f).toInt().coerceAtLeast(1)
+                    audioManager.setStreamVolume(AudioManager.STREAM_ALARM, targetVol, 0)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not set STREAM_ALARM volume: ${e.message}")
+                }
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                            .setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ALARM)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                            )
+                            .setAcceptsDelayedFocusGain(false)
+                            .build()
+                        audioManager.requestAudioFocus(focusReq)
+                        audioFocusRequest = focusReq
+                    } else {
+                        @Suppress("DEPRECATION")
+                        audioManager.requestAudioFocus(null, AudioManager.STREAM_ALARM, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Audio focus request failed: ${e.message}")
+                }
+            }
+
             player.start()
             mediaPlayer = player
             Log.i(TAG, "Successfully started alarm audio playback")
@@ -589,6 +626,17 @@ open class AlarmRingingService : Service() {
             mediaPlayer?.stop()
             mediaPlayer?.release()
             mediaPlayer = null
+        } catch (_: Exception) {}
+
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager?.abandonAudioFocus(null)
+            }
+            audioFocusRequest = null
         } catch (_: Exception) {}
 
         try {

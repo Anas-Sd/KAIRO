@@ -704,7 +704,7 @@ fun TaskDetailsBottomSheet(
                 border = BorderStroke(1.dp, KairoOutlineVariant.copy(alpha = 0.25f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                if (!hasAlarmRang && alarmLogs.isEmpty()) {
+                if (!hasAlarmRang && alarmLogs.none { it.action.equals("RING", ignoreCase = true) }) {
                     // Not ringed yet state
                     Row(
                         modifier = Modifier.padding(16.dp),

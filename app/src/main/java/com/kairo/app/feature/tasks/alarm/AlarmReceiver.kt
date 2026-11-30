@@ -64,6 +64,15 @@ open class AlarmReceiver : BroadcastReceiver() {
     }
 
     private fun handleTriggerAlarm(context: Context, intent: Intent) {
+        // goAsync() gives us 60s to finish without ANR (critical for gaming/doze scenarios)
+        val pendingResult = goAsync()
+        val triggerWakeLock = run {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kairo:AlarmTriggerWakeLock")?.also {
+                it.acquire(60_000L)
+            }
+        }
+
         val taskId = intent.getStringExtra(EXTRA_TASK_ID).orEmpty()
 
         // 0. Active Validation Guard: Never ring for completed, deleted, or future-rescheduled tasks
@@ -203,6 +212,9 @@ open class AlarmReceiver : BroadcastReceiver() {
         } catch (e: Exception) {
             Log.d(TAG, "PendingIntent send fallback attempted: ${e.message}")
         }
+
+        try { triggerWakeLock?.release() } catch (_: Exception) {}
+        try { pendingResult.finish() } catch (_: Exception) {}
     }
 
     private fun handleCompleteAlarm(context: Context, taskId: String) {

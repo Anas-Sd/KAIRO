@@ -743,8 +743,16 @@ object ListRepository {
         parentId: String? = null
     ): ListItem {
         val cleanTitle = title.trim()
-        val listItems = _items.value.filter { it.listId == listId }
         val userCode = getUserCodeSafe()
+        val now = System.currentTimeMillis()
+
+        // LIFO: shift all existing active same-scope items up by 1
+        val shifted = _items.value.map { item ->
+            if (item.listId == listId && item.parentId == parentId && !item.isCompleted)
+                item.copy(position = item.position + 1)
+            else item
+        }
+
         val newItem = ListItem(
             id = UUID.randomUUID().toString(),
             userCode = userCode,
@@ -756,16 +764,19 @@ object ListRepository {
             targetDate = targetDate,
             targetDateMillis = targetDateMillis,
             isCompleted = false,
-            position = listItems.size,
-            createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
+            position = 0,
+            createdAt = now,
+            updatedAt = now
         )
 
-        _items.value = _items.value + newItem
+        _items.value = shifted + newItem
         recalculateStats()
         saveToDisk()
 
         scope.launch {
+            // Persist position bumps for shifted items
+            val bumped = shifted.filter { it.listId == listId && it.parentId == parentId && !it.isCompleted }
+            bumped.forEach { SupabaseClient.upsertListItem(it.toDto()) }
             SupabaseClient.upsertListItem(newItem.toDto())
         }
 
