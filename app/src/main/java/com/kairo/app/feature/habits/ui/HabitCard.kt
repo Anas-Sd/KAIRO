@@ -193,7 +193,19 @@ fun HabitCard(
                             modifier = Modifier.weight(1f, fill = false)
                         )
 
-                        // Schedule or Weekly Progress Pill
+                        // Copy button + Schedule or Weekly Progress Pill
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            com.kairo.app.ui.components.CopyIconButton(
+                                textToCopy = habit.title,
+                                contentDescription = "Copy habit title",
+                                buttonSize = 24.dp,
+                                iconSize = 13.dp,
+                                tint = Color(0xFF918EA2)
+                            )
+
                         when (habit.repeatType) {
                             HabitRepeatType.WEEKLY_X -> {
                                 val doneAll = habitWithStats.weeklyDoneThisWeek >= habit.weeklyTargetCount
@@ -229,6 +241,7 @@ fun HabitCard(
                                 }
                             }
                             else -> {}
+                        }
                         }
                     }
 

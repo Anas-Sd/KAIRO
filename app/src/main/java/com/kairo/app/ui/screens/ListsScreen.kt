@@ -1331,13 +1331,20 @@ private fun ListOverviewCard(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            // 3-dots Menu on the far right (hidden in selection mode)
+            // Copy + 3-dots Menu on the far right (hidden in selection mode)
             if (!isSelectionMode) {
-                Box {
-                    IconButton(
-                        onClick = { menuExpanded = true },
-                        modifier = Modifier.size(32.dp)
-                    ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    com.kairo.app.ui.components.CopyIconButton(
+                        textToCopy = stats.list.name,
+                        contentDescription = "Copy list name",
+                        buttonSize = 28.dp,
+                        iconSize = 15.dp
+                    )
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.size(32.dp)
+                        ) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
                             contentDescription = "Options",
@@ -1404,6 +1411,7 @@ private fun ListOverviewCard(
                             )
                         }
                     }
+                    }
                 }
             }
         }
@@ -1463,6 +1471,13 @@ fun SearchListItemRow(
                     )
                 }
             }
+
+            com.kairo.app.ui.components.CopyIconButton(
+                textToCopy = item.title,
+                contentDescription = "Copy item title",
+                buttonSize = 28.dp,
+                iconSize = 15.dp
+            )
         }
     }
 }

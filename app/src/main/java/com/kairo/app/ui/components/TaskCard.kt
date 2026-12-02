@@ -452,19 +452,27 @@ fun TaskCard(
                 }
             }
 
-            // 3. Three Dots Action Menu (`...`) on far right
-            Box {
-                IconButton(
-                    onClick = { menuExpanded = true },
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "More options",
-                        tint = Color(0xFF918EA2),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+            // 3. Copy + Three Dots Action Menu (`...`) on far right
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CopyIconButton(
+                    textToCopy = task.title,
+                    contentDescription = "Copy task title",
+                    buttonSize = 28.dp,
+                    iconSize = 15.dp,
+                    tint = Color(0xFF918EA2)
+                )
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "More options",
+                            tint = Color(0xFF918EA2),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
 
                 DropdownMenu(
                     expanded = menuExpanded,
@@ -566,6 +574,7 @@ fun TaskCard(
                             onDeleteTask()
                         }
                     )
+                    }
                 }
             }
         }

@@ -1903,12 +1903,19 @@ private fun ParentListItemCard(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            // 3-dots Menu for Parent Subtask Card on the far right
-            Box {
-                IconButton(
-                    onClick = { itemMenuExpanded = true },
-                    modifier = Modifier.size(32.dp)
-                ) {
+            // Copy + 3-dots Menu for Parent Subtask Card on the far right
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                com.kairo.app.ui.components.CopyIconButton(
+                    textToCopy = item.title,
+                    contentDescription = "Copy item title",
+                    buttonSize = 28.dp,
+                    iconSize = 15.dp
+                )
+                Box {
+                    IconButton(
+                        onClick = { itemMenuExpanded = true },
+                        modifier = Modifier.size(32.dp)
+                    ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
                         contentDescription = "Item Actions",
@@ -1968,6 +1975,7 @@ private fun ParentListItemCard(
                             onDelete(item)
                         }
                     )
+                }
                 }
             }
         }
@@ -2127,12 +2135,19 @@ private fun LeafListItemCard(
                 }
             }
 
-            // 3-dots Menu for every leaf item
-            Box {
-                IconButton(
-                    onClick = { itemMenuExpanded = true },
-                    modifier = Modifier.size(28.dp)
-                ) {
+            // Copy + 3-dots Menu for every leaf item
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                com.kairo.app.ui.components.CopyIconButton(
+                    textToCopy = item.title,
+                    contentDescription = "Copy item title",
+                    buttonSize = 28.dp,
+                    iconSize = 14.dp
+                )
+                Box {
+                    IconButton(
+                        onClick = { itemMenuExpanded = true },
+                        modifier = Modifier.size(28.dp)
+                    ) {
                     Icon(
                         imageVector = Icons.Default.MoreVert,
                         contentDescription = "Item Actions",
@@ -2192,6 +2207,7 @@ private fun LeafListItemCard(
                             onDelete(item)
                         }
                     )
+                }
                 }
             }
         }
