@@ -1,7 +1,9 @@
 package com.kairo.app.feature.auth
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,9 +45,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,6 +59,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kairo.app.R
 import com.kairo.app.data.repository.TaskRepository
 import com.kairo.app.feature.sync.TaskSyncFacade
 import com.kairo.app.ui.theme.KairoBackground
@@ -123,15 +129,19 @@ internal fun LoginScreen(
                 // Brand Header Icon
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
-                        .background(KairoPrimary.copy(alpha = 0.15f), shape = CircleShape),
+                        .size(84.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF09090B))
+                        .border(1.dp, KairoPrimary.copy(alpha = 0.25f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Security",
-                        tint = KairoPrimary,
-                        modifier = Modifier.size(32.dp)
+                    Image(
+                        painter = painterResource(id = R.drawable.kairo_logo),
+                        contentDescription = "KAIRO Logo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .scale(1.26f)
                     )
                 }
 
