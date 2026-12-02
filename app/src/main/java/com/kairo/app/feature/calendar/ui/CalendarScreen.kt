@@ -162,7 +162,7 @@ fun CalendarScreen(
             showSettingsDialog = false
             showQuickAddTaskDialog = false
             activeHabitNoteDialog = null
-            listState.animateScrollToItem(0)
+            listState.scrollToItem(0)
         }
     }
 

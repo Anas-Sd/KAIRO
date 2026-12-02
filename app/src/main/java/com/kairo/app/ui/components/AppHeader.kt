@@ -238,8 +238,8 @@ fun AppHeader(
                                 showMenu = false
                                 coroutineScope.launch {
                                     SyncManager.performSync(forceCheckNetwork = true)
-                                    HabitRepository.fetchFromSupabase()
-                                    ListRepository.fetchFromSupabase()
+                                    HabitRepository.fetchFromSupabase(force = true)
+                                    ListRepository.fetchFromSupabase(force = true)
                                 }
                             }
                         )

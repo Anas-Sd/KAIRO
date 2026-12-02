@@ -79,7 +79,7 @@ class TaskViewModel(
 ) : ViewModel() {
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             repository.tasks.collect { taskList ->
                 taskList.filter { !it.isCompleted && !it.id.startsWith("snapshot_") }.forEach { task ->
                     AlarmScheduler.scheduleAlarm(KairoApplication.instance, task)

@@ -31,6 +31,11 @@ object ListRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _completedEmptyListIds = mutableSetOf<String>()
+    @Volatile
+    private var lastFetchedAtMillis: Long = 0L
+    @Volatile
+    private var isFetchInFlight: Boolean = false
+    private const val FETCH_COOLDOWN_MS = 15_000L
 
     private val prefs: SharedPreferences? by lazy {
         if (KairoApplication.isInitialized) {
@@ -57,8 +62,10 @@ object ListRepository {
 
     init {
         if (KairoApplication.isInitialized) {
-            loadFromDisk()
-            fetchFromSupabase()
+            scope.launch {
+                loadFromDisk()
+                fetchFromSupabase()
+            }
         }
     }
 
@@ -136,80 +143,91 @@ object ListRepository {
         updatedAt = updatedAt
     )
 
-    fun fetchFromSupabase() {
+    fun fetchFromSupabase(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (isFetchInFlight) return
+        if (!force && (_lists.value.isNotEmpty() || _items.value.isNotEmpty()) && now - lastFetchedAtMillis < FETCH_COOLDOWN_MS) {
+            return
+        }
+        isFetchInFlight = true
         scope.launch {
-            val userCode = getUserCodeSafe()
-            val listsResult = SupabaseClient.getTaskLists(userCode)
-            val itemsResult = SupabaseClient.getListItems(userCode)
+            try {
+                val userCode = getUserCodeSafe()
+                val listsResult = SupabaseClient.getTaskLists(userCode)
+                val itemsResult = SupabaseClient.getListItems(userCode)
 
-            var hasChanges = false
-            if (listsResult.isSuccess) {
-                val dtoList = listsResult.getOrNull().orEmpty()
-                val remoteLists = dtoList.map { dto ->
-                    val existing = _lists.value.find { it.id == dto.id }
-                    TaskList(
-                        id = dto.id,
-                        userCode = dto.userCode,
-                        name = dto.name,
-                        iconName = dto.iconName,
-                        position = dto.position,
-                        createdAt = dto.createdAt,
-                        updatedAt = dto.updatedAt,
-                        images = existing?.images ?: emptyList()
-                    )
-                }.sortedBy { it.position }
+                var hasChanges = false
+                if (listsResult.isSuccess) {
+                    val dtoList = listsResult.getOrNull().orEmpty()
+                    val remoteLists = dtoList.map { dto ->
+                        val existing = _lists.value.find { it.id == dto.id }
+                        TaskList(
+                            id = dto.id,
+                            userCode = dto.userCode,
+                            name = dto.name,
+                            iconName = dto.iconName,
+                            position = dto.position,
+                            createdAt = dto.createdAt,
+                            updatedAt = dto.updatedAt,
+                            images = existing?.images ?: emptyList()
+                        )
+                    }.sortedBy { it.position }
 
-                if (remoteLists.isNotEmpty()) {
-                    _lists.value = remoteLists
-                    hasChanges = true
-                } else if (_lists.value.isNotEmpty()) {
-                    _lists.value.forEach { SupabaseClient.upsertTaskList(it.toDto()) }
+                    if (remoteLists.isNotEmpty()) {
+                        _lists.value = remoteLists
+                        hasChanges = true
+                    } else if (_lists.value.isNotEmpty()) {
+                        _lists.value.forEach { SupabaseClient.upsertTaskList(it.toDto()) }
+                    }
+                } else {
+                    Log.w(TAG, "Could not fetch lists from Supabase: ${listsResult.exceptionOrNull()?.message}")
                 }
-            } else {
-                Log.w(TAG, "Could not fetch lists from Supabase: ${listsResult.exceptionOrNull()?.message}")
-            }
 
-            if (itemsResult.isSuccess) {
-                val dtoList = itemsResult.getOrNull().orEmpty()
-                val remoteItems = dtoList.map { dto ->
-                    val (cleanNotes, parsedImages) = parseNotesAndImages(dto.notes)
-                    val existing = _items.value.find { it.id == dto.id }
-                    val finalImages = (existing?.images.orEmpty() + parsedImages).distinct()
-                    ListItem(
-                        id = dto.id,
-                        userCode = dto.userCode,
-                        listId = dto.listId,
-                        parentId = dto.parentId,
-                        title = dto.title,
-                        iconName = dto.iconName,
-                        notes = cleanNotes,
-                        images = finalImages,
-                        targetDate = dto.targetDate,
-                        targetDateMillis = dto.targetDateMillis,
-                        isCompleted = dto.isCompleted,
-                        position = dto.position,
-                        completedAt = dto.completedAt,
-                        createdAt = dto.createdAt,
-                        updatedAt = dto.updatedAt
-                    )
-                }.sortedBy { it.position }
+                if (itemsResult.isSuccess) {
+                    val dtoList = itemsResult.getOrNull().orEmpty()
+                    val remoteItems = dtoList.map { dto ->
+                        val (cleanNotes, parsedImages) = parseNotesAndImages(dto.notes)
+                        val existing = _items.value.find { it.id == dto.id }
+                        val finalImages = (existing?.images.orEmpty() + parsedImages).distinct()
+                        ListItem(
+                            id = dto.id,
+                            userCode = dto.userCode,
+                            listId = dto.listId,
+                            parentId = dto.parentId,
+                            title = dto.title,
+                            iconName = dto.iconName,
+                            notes = cleanNotes,
+                            images = finalImages,
+                            targetDate = dto.targetDate,
+                            targetDateMillis = dto.targetDateMillis,
+                            isCompleted = dto.isCompleted,
+                            position = dto.position,
+                            completedAt = dto.completedAt,
+                            createdAt = dto.createdAt,
+                            updatedAt = dto.updatedAt
+                        )
+                    }.sortedBy { it.position }
 
-                if (remoteItems.isNotEmpty()) {
-                    _items.value = remoteItems
-                    hasChanges = true
-                } else if (_items.value.isNotEmpty()) {
-                    SupabaseClient.upsertListItems(_items.value.map { it.toDto() })
+                    if (remoteItems.isNotEmpty()) {
+                        _items.value = remoteItems
+                        hasChanges = true
+                    } else if (_items.value.isNotEmpty()) {
+                        SupabaseClient.upsertListItems(_items.value.map { it.toDto() })
+                    }
+                } else {
+                    Log.w(TAG, "Could not fetch list items from Supabase: ${itemsResult.exceptionOrNull()?.message}")
                 }
-            } else {
-                Log.w(TAG, "Could not fetch list items from Supabase: ${itemsResult.exceptionOrNull()?.message}")
-            }
 
-            if (hasChanges) {
-                recalculateStats()
-                saveToDisk()
-            }
+                lastFetchedAtMillis = System.currentTimeMillis()
+                if (hasChanges) {
+                    recalculateStats()
+                    saveToDisk()
+                }
 
-            fetchPinsFromSupabase(userCode)
+                fetchPinsFromSupabase(userCode)
+            } finally {
+                isFetchInFlight = false
+            }
         }
     }
 
@@ -369,11 +387,13 @@ object ListRepository {
     private fun recalculateStats() {
         val currentLists = _lists.value
         val currentItems = _items.value
+        val rootItemsByList = currentItems
+            .filter { it.parentId == null }
+            .groupBy { it.listId }
 
         val stats = currentLists.map { list ->
-            val listItems = currentItems.filter { it.listId == list.id }
             // Count root items under the list (parentId == null), not deeply nested subtasks
-            val rootItems = listItems.filter { it.parentId == null }
+            val rootItems = rootItemsByList[list.id].orEmpty()
             val total = rootItems.size
             val completed = rootItems.count { it.isCompleted }
             val active = total - completed

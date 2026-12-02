@@ -137,7 +137,7 @@ fun HabitsScreen(
             showSettingsDialog = false
             showDeleteConfirmDialog = false
             showExportBottomSheet = false
-            listState.animateScrollToItem(0)
+            listState.scrollToItem(0)
         }
     }
 
@@ -147,9 +147,7 @@ fun HabitsScreen(
     var localReorderList by remember { mutableStateOf<List<HabitWithStats>?>(null) }
 
     // Filter habits according to search query (pending at top, completed middle, rest days sink to bottom when not dragging)
-    val activeList = if (draggingHabitId != null && localReorderList != null) {
-        localReorderList!!
-    } else {
+    val sortedHabits = remember(habitsWithStats) {
         habitsWithStats.sortedWith(
             compareBy<HabitWithStats> { item ->
                 val isRestDayToday = !item.isTodayScheduled
@@ -162,6 +160,11 @@ fun HabitsScreen(
                 }
             }.thenBy { it.habit.position }
         )
+    }
+    val activeList = if (draggingHabitId != null && localReorderList != null) {
+        localReorderList!!
+    } else {
+        sortedHabits
     }
 
     val filteredHabits = remember(activeList, searchQuery) {

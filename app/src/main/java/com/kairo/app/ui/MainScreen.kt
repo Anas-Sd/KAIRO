@@ -9,6 +9,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -24,6 +25,7 @@ import com.kairo.app.feature.habits.ui.HabitsScreen
 import com.kairo.app.ui.screens.ListsScreen
 import com.kairo.app.ui.screens.TasksScreen
 import com.kairo.app.ui.theme.KairoBackground
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -37,6 +39,13 @@ fun MainScreen() {
     var habitsResetTrigger by remember { mutableIntStateOf(0) }
     var calendarResetTrigger by remember { mutableIntStateOf(0) }
     var analyticsResetTrigger by remember { mutableIntStateOf(0) }
+
+    // Warm up remaining tabs right after first frame so tab switching never disposes or re-composes screens
+    var beyondPages by remember { mutableIntStateOf(1) }
+    LaunchedEffect(Unit) {
+        delay(120L)
+        beyondPages = (bottomNavItems.size - 1).coerceAtLeast(1)
+    }
 
     BackHandler(enabled = pagerState.currentPage != 0) {
         coroutineScope.launch {
@@ -76,7 +85,7 @@ fun MainScreen() {
                                     // Snappy, smooth animation for adjacent tabs
                                     pagerState.animateScrollToPage(
                                         page = targetIndex,
-                                        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+                                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
                                     )
                                 }
                             }
@@ -92,7 +101,7 @@ fun MainScreen() {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            beyondViewportPageCount = 1
+            beyondViewportPageCount = beyondPages
         ) { page ->
             when (page) {
                 0 -> TasksScreen(resetTrigger = tasksResetTrigger)

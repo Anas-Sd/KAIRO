@@ -181,11 +181,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         triggerAllSyncs()
 
-        // Continuous foreground sync loop every 3 seconds while app is active
+        // Periodic foreground sync loop every 25 seconds (avoid saturating UI/network on tab navigation)
         syncJob?.cancel()
-        syncJob = lifecycleScope.launch {
+        syncJob = lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             while (true) {
-                delay(3000)
+                delay(25_000L)
                 triggerAllSyncs()
             }
         }
@@ -202,7 +202,6 @@ class MainActivity : ComponentActivity() {
             com.kairo.app.feature.sync.SyncManager.triggerSync()
             com.kairo.app.feature.lists.data.ListRepository.fetchFromSupabase()
             com.kairo.app.feature.habits.data.HabitRepository.fetchFromSupabase()
-            com.kairo.app.feature.habits.data.HabitRepository.autoMarkMissedPastDays()
         } catch (e: Throwable) {
             android.util.Log.e("MainActivity", "Error triggering background syncs: ${e.message}", e)
         }

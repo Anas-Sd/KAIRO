@@ -38,6 +38,11 @@ object HabitRepository {
     private const val KEY_LOGS = "saved_habit_logs"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
+    private var lastFetchedAtMillis: Long = 0L
+    @Volatile
+    private var isFetchInFlight: Boolean = false
+    private const val FETCH_COOLDOWN_MS = 15_000L
 
     private val prefs: SharedPreferences? by lazy {
         if (KairoApplication.isInitialized) {
@@ -67,9 +72,11 @@ object HabitRepository {
 
     init {
         if (KairoApplication.isInitialized) {
-            loadDataFromLocal()
-            // Pull latest from Supabase on init
-            fetchFromSupabase()
+            scope.launch {
+                loadDataFromLocal()
+                // Pull latest from Supabase on init
+                fetchFromSupabase()
+            }
         }
     }
 
@@ -213,60 +220,71 @@ object HabitRepository {
         }
     }
 
-    fun fetchFromSupabase() {
+    fun fetchFromSupabase(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (isFetchInFlight) return
+        if (!force && _habitsList.value.isNotEmpty() && now - lastFetchedAtMillis < FETCH_COOLDOWN_MS) {
+            return
+        }
+        isFetchInFlight = true
         scope.launch {
-            val userCode = AuthManager.getUserCode()
-            val habitsResult = SupabaseClient.getHabits(userCode)
-            val logsResult = SupabaseClient.getHabitLogs(userCode)
+            try {
+                val userCode = AuthManager.getUserCode()
+                val habitsResult = SupabaseClient.getHabits(userCode)
+                val logsResult = SupabaseClient.getHabitLogs(userCode)
 
-            if (habitsResult.isSuccess) {
-                val dtoList = habitsResult.getOrNull().orEmpty()
-                val habits = dtoList.map { dto ->
-                    Habit(
-                        id = dto.id,
-                        userCode = dto.userCode,
-                        title = dto.title,
-                        type = runCatching { HabitType.valueOf(dto.type) }.getOrDefault(HabitType.YES_NO),
-                        targetValue = dto.targetValue,
-                        targetUnit = dto.targetUnit,
-                        repeatType = runCatching { HabitRepeatType.valueOf(dto.repeatType) }.getOrDefault(HabitRepeatType.EVERYDAY),
-                        repeatDays = parseDays(dto.repeatDays),
-                        weeklyTargetCount = dto.weeklyTargetCount,
-                        reminderEnabled = dto.reminderEnabled,
-                        reminderTime = com.kairo.app.ui.utils.DateUtils.normalizeTo24HourTime(dto.reminderTime),
-                        reminderToneUri = dto.reminderToneUri,
-                        reminderToneTitle = dto.reminderToneTitle,
-                        position = dto.position,
-                        notePrompt = runCatching { HabitNotePrompt.valueOf(dto.notePrompt) }.getOrDefault(HabitNotePrompt.BOTH),
-                        startDate = dto.startDate,
-                        createdAt = dto.createdAt,
-                        updatedAt = dto.updatedAt
-                    )
-                }.sortedBy { it.position }
+                if (habitsResult.isSuccess) {
+                    val dtoList = habitsResult.getOrNull().orEmpty()
+                    val habits = dtoList.map { dto ->
+                        Habit(
+                            id = dto.id,
+                            userCode = dto.userCode,
+                            title = dto.title,
+                            type = runCatching { HabitType.valueOf(dto.type) }.getOrDefault(HabitType.YES_NO),
+                            targetValue = dto.targetValue,
+                            targetUnit = dto.targetUnit,
+                            repeatType = runCatching { HabitRepeatType.valueOf(dto.repeatType) }.getOrDefault(HabitRepeatType.EVERYDAY),
+                            repeatDays = parseDays(dto.repeatDays),
+                            weeklyTargetCount = dto.weeklyTargetCount,
+                            reminderEnabled = dto.reminderEnabled,
+                            reminderTime = com.kairo.app.ui.utils.DateUtils.normalizeTo24HourTime(dto.reminderTime),
+                            reminderToneUri = dto.reminderToneUri,
+                            reminderToneTitle = dto.reminderToneTitle,
+                            position = dto.position,
+                            notePrompt = runCatching { HabitNotePrompt.valueOf(dto.notePrompt) }.getOrDefault(HabitNotePrompt.BOTH),
+                            startDate = dto.startDate,
+                            createdAt = dto.createdAt,
+                            updatedAt = dto.updatedAt
+                        )
+                    }.sortedBy { it.position }
 
-                _habitsList.value = habits
-            } else {
-                Log.w(TAG, "Could not fetch habits from Supabase: ${habitsResult.exceptionOrNull()?.message}")
-            }
-
-            if (logsResult.isSuccess) {
-                val dtoList = logsResult.getOrNull().orEmpty()
-                val logs = mutableMapOf<String, MutableMap<String, HabitDayRecord>>()
-                dtoList.forEach { dto ->
-                    val habitMap = logs.getOrPut(dto.habitId) { mutableMapOf() }
-                    val state = runCatching { HabitDayState.valueOf(dto.state) }.getOrDefault(HabitDayState.DONE)
-                    val value = dto.value ?: if (state == HabitDayState.DONE) 1 else 0
-                    val note = dto.note?.takeIf { it.isNotBlank() }
-                    habitMap[dto.date] = HabitDayRecord(state = state, value = value, note = note)
+                    _habitsList.value = habits
+                } else {
+                    Log.w(TAG, "Could not fetch habits from Supabase: ${habitsResult.exceptionOrNull()?.message}")
                 }
-                _logsMap.value = logs
-            } else {
-                Log.w(TAG, "Could not fetch habit logs from Supabase: ${logsResult.exceptionOrNull()?.message}")
-            }
 
-            persistData()
-            autoMarkMissedPastDays()
-            recomputeAllStats()
+                if (logsResult.isSuccess) {
+                    val dtoList = logsResult.getOrNull().orEmpty()
+                    val logs = mutableMapOf<String, MutableMap<String, HabitDayRecord>>()
+                    dtoList.forEach { dto ->
+                        val habitMap = logs.getOrPut(dto.habitId) { mutableMapOf() }
+                        val state = runCatching { HabitDayState.valueOf(dto.state) }.getOrDefault(HabitDayState.DONE)
+                        val value = dto.value ?: if (state == HabitDayState.DONE) 1 else 0
+                        val note = dto.note?.takeIf { it.isNotBlank() }
+                        habitMap[dto.date] = HabitDayRecord(state = state, value = value, note = note)
+                    }
+                    _logsMap.value = logs
+                } else {
+                    Log.w(TAG, "Could not fetch habit logs from Supabase: ${logsResult.exceptionOrNull()?.message}")
+                }
+
+                lastFetchedAtMillis = System.currentTimeMillis()
+                persistData()
+                autoMarkMissedPastDaysInternal()
+                recomputeAllStats()
+            } finally {
+                isFetchInFlight = false
+            }
         }
     }
 
@@ -866,6 +884,13 @@ object HabitRepository {
      * and was NOT completed, it is automatically marked MISSED with note "missed".
      */
     fun autoMarkMissedPastDays() {
+        scope.launch {
+            autoMarkMissedPastDaysInternal()
+        }
+    }
+
+    @Synchronized
+    private fun autoMarkMissedPastDaysInternal() {
         val today = LocalDate.now()
         val dateFormatter = DateTimeFormatter.ISO_LOCAL_DATE
         var anyChanged = false

@@ -168,7 +168,7 @@ fun ListsScreen(
             isSelectionMode = false
             selectedListIds = emptySet()
             showAdjustParentListsDialog = false
-            listState.animateScrollToItem(0)
+            listState.scrollToItem(0)
         }
     }
 
@@ -640,8 +640,8 @@ fun ListsScreen(
                     }
                 } else {
                     // Main List View: Active Lists (with drag reorder) + Collapsed Completed Lists
-                    val activeLists = matchingLists.filter { !it.isCompleted }
-                    val completedLists = matchingLists.filter { it.isCompleted }
+                    val activeLists = remember(matchingLists) { matchingLists.filter { !it.isCompleted } }
+                    val completedLists = remember(matchingLists) { matchingLists.filter { it.isCompleted } }
                     val displayActiveLists = if (draggingListId != null) (localReorderLists ?: activeLists) else activeLists
 
                     LazyColumn(

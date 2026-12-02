@@ -124,7 +124,7 @@ fun TasksScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showExportSheet by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val currentDateStr = SimpleDateFormat("EEEE, MMM d", Locale.getDefault()).format(Date())
+    val currentDateStr = remember { SimpleDateFormat("EEEE, MMM d", Locale.getDefault()).format(Date()) }
 
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedTaskIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -147,7 +147,7 @@ fun TasksScreen(
             viewModel.setShowCreateDialog(false)
             viewModel.dismissTaskDetails()
             viewModel.dismissEditTask()
-            listState.animateScrollToItem(0)
+            listState.scrollToItem(0)
         }
     }
 
