@@ -1180,6 +1180,11 @@ class HealthCheckHandler(BaseHTTPRequestHandler):
         response = json.dumps({"status": "ok", "app": "KAIRO Telegram Assistant"}).encode("utf-8")
         self.wfile.write(response)
 
+    def do_HEAD(self):
+        self.send_response(200)
+        self.send_header("Content-type", "application/json")
+        self.end_headers()
+
     def log_message(self, format, *args):
         # Silence routine health check log spam
         pass
