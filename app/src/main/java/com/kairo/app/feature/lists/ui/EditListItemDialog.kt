@@ -61,8 +61,8 @@ fun EditListItemDialog(
     onDismiss: () -> Unit,
     onConfirm: (title: String, iconName: String, notes: String?, targetDate: String?, targetDateMillis: Long?) -> Unit
 ) {
-    var title by remember { mutableStateOf(item.title) }
-    var selectedIcon by remember { mutableStateOf(item.iconName) }
+    var title by remember(item.id, hasSubtasks) { mutableStateOf(item.title) }
+    var selectedIcon by remember(item.id, hasSubtasks) { mutableStateOf(item.iconName) }
     var titleError by remember { mutableStateOf<String?>(null) }
     var showCustomEmojiDialog by remember { mutableStateOf(false) }
     var customEmojiInput by remember { mutableStateOf("") }

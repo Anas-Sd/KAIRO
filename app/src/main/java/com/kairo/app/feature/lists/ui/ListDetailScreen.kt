@@ -340,11 +340,7 @@ fun ListDetailScreen(
     }
 
     val headerTitle = currentParent?.title ?: currentList.name
-    val headerIcon = if (currentParent != null) {
-        if (currentParent.iconName.isNotBlank() && currentParent.iconName != "list") currentParent.iconName else "category"
-    } else {
-        currentList.iconName
-    }
+    val headerIcon = currentParent?.iconName?.ifBlank { "list" } ?: currentList.iconName
 
     val headerCompletedCount: Int
     val headerTotalCount: Int
@@ -524,6 +520,17 @@ fun ListDetailScreen(
                                     onDismissRequest = { headerMoreMenuExpanded = false },
                                     modifier = Modifier.background(KairoSurfaceContainerHigh)
                                 ) {
+                                    if (currentParent != null && !isListLocked) {
+                                        DropdownMenuItem(
+                                            text = { Text("Edit Parent") },
+                                            leadingIcon = { Icon(Icons.Default.Edit, null, tint = KairoPrimary) },
+                                            onClick = {
+                                                headerMoreMenuExpanded = false
+                                                selectedItemForEdit = currentParent
+                                            }
+                                        )
+                                    }
+
                                     DropdownMenuItem(
                                         text = { Text("Details") },
                                         leadingIcon = { Icon(Icons.Default.Info, null, tint = KairoPrimary) },
