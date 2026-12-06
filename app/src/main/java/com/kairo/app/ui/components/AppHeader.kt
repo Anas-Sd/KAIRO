@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
@@ -33,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +62,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+val LocalOpenCalendar = compositionLocalOf<(() -> Unit)?> { null }
+val LocalHideCalendarButton = compositionLocalOf { false }
+
 @Composable
 fun AppHeader(
     searchQuery: String = "",
@@ -68,10 +73,13 @@ fun AppHeader(
     onToggleSearch: () -> Unit = {},
     onCloseSearch: () -> Unit = {},
     searchPlaceholder: String = "Search...",
+    onCalendarClick: (() -> Unit)? = null,
     onSettingsClick: () -> Unit,
     moreMenuContent: (@Composable (dismissMenu: () -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val openCalendarHandler = onCalendarClick ?: LocalOpenCalendar.current
+    val hideCalendarButton = LocalHideCalendarButton.current
     val session by AuthManager.sessionState.collectAsState()
     val isOnline by SyncManager.isOnline.collectAsState()
     val isSyncing by SyncManager.isSyncing.collectAsState()
@@ -195,7 +203,18 @@ fun AppHeader(
                     )
                 }
 
-                // 2. Settings button
+                // 2. Calendar button (right beside Settings)
+                if (!hideCalendarButton && openCalendarHandler != null) {
+                    IconButton(onClick = openCalendarHandler) {
+                        Icon(
+                            imageVector = Icons.Default.CalendarMonth,
+                            contentDescription = "Calendar",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // 3. Settings button
                 IconButton(onClick = onSettingsClick) {
                     Icon(
                         imageVector = Icons.Default.Settings,

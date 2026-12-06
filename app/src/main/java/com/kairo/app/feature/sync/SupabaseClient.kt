@@ -708,4 +708,51 @@ object SupabaseClient {
             insertTask(taskDto).getOrThrow()
         }
     }
+
+    suspend fun getManageState(userCode: String): Result<Pair<String, Long>?> = withContext(Dispatchers.IO) {
+        runCatching {
+            val encoded = java.net.URLEncoder.encode(userCode.trim(), "UTF-8")
+            val url = "$SUPABASE_URL/rest/v1/manage_state?user_code=eq.$encoded&select=payload,updated_at"
+            val request = Request.Builder()
+                .url(url)
+                .header("apikey", SUPABASE_KEY)
+                .header("Authorization", "Bearer $SUPABASE_KEY")
+                .get()
+                .build()
+            val response = client.newCall(request).execute()
+            val body = response.body?.string().orEmpty()
+            if (response.isSuccessful) {
+                val arr = org.json.JSONArray(body)
+                if (arr.length() > 0) {
+                    val obj = arr.getJSONObject(0)
+                    val payload = obj.optString("payload", "")
+                    val updatedAt = obj.optLong("updated_at", 0L)
+                    if (payload.isNotBlank()) Pair(payload, updatedAt) else null
+                } else null
+            } else null
+        }
+    }
+
+    suspend fun upsertManageState(userCode: String, payloadJson: String, updatedAt: Long): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bodyObj = org.json.JSONObject().apply {
+                put("user_code", userCode)
+                put("payload", payloadJson)
+                put("updated_at", updatedAt)
+            }
+            val request = Request.Builder()
+                .url("$SUPABASE_URL/rest/v1/manage_state")
+                .header("apikey", SUPABASE_KEY)
+                .header("Authorization", "Bearer $SUPABASE_KEY")
+                .header("Prefer", "resolution=merge-duplicates,return=minimal")
+                .post(bodyObj.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            val response = client.newCall(request).execute()
+            if (!response.isSuccessful) {
+                // Fail quietly when optional manage_state table isn't provisioned yet
+                val err = response.body?.string().orEmpty()
+                android.util.Log.d("SupabaseClient", "manage_state upsert skipped: HTTP ${response.code} $err")
+            }
+        }
+    }
 }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.TrendingUp
@@ -39,6 +40,7 @@ sealed class Screen(val route: String, val title: String, val icon: ImageVector)
     object Tasks : Screen("tasks", "Tasks", Icons.Default.CheckCircle)
     object Lists : Screen("lists", "Lists", Icons.Default.FormatListBulleted)
     object Habits : Screen("habits", "Habits", Icons.Default.LocalFireDepartment)
+    object Manage : Screen("manage", "Manage", Icons.Default.Dashboard)
     object Calendar : Screen("calendar", "Calendar", Icons.Default.CalendarToday)
     object Analytics : Screen("analytics", "Analytics", Icons.Default.TrendingUp)
 }
@@ -47,7 +49,7 @@ val bottomNavItems = listOf(
     Screen.Tasks,
     Screen.Lists,
     Screen.Habits,
-    Screen.Calendar,
+    Screen.Manage,
     Screen.Analytics
 )
 
