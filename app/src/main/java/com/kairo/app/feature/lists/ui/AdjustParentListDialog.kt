@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -73,6 +74,7 @@ fun AdjustParentListDialog(
 fun AdjustParentListsDialog(
     selectedLists: List<TaskList>,
     allLists: List<TaskList>,
+    isCopyMode: Boolean = false,
     onDismiss: () -> Unit,
     onConfirmMove: (targetListId: String) -> Unit
 ) {
@@ -125,7 +127,7 @@ fun AdjustParentListsDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.AccountTree,
+                                imageVector = if (isCopyMode) Icons.Default.ContentCopy else Icons.Default.AccountTree,
                                 contentDescription = null,
                                 tint = KairoPrimary,
                                 modifier = Modifier.size(18.dp)
@@ -133,13 +135,19 @@ fun AdjustParentListsDialog(
                         }
                         Column {
                             Text(
-                                text = "Adjust Parent",
+                                text = if (isCopyMode) "Copy to List" else "Adjust Parent",
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (isSingleList) "Move '${singleList!!.name}' under another list" else "Move ${selectedLists.size} lists under another list",
+                                text = if (isCopyMode) {
+                                    if (isSingleList) "Copy '${singleList!!.name}' into another list"
+                                    else "Copy ${selectedLists.size} lists into another list"
+                                } else {
+                                    if (isSingleList) "Move '${singleList!!.name}' under another list"
+                                    else "Move ${selectedLists.size} lists under another list"
+                                },
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -267,7 +275,7 @@ fun AdjustParentListsDialog(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "Target parent list",
+                                            text = if (isCopyMode) "Target list" else "Target parent list",
                                             fontSize = 10.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -310,7 +318,7 @@ fun AdjustParentListsDialog(
                             contentColor = Color(0xFF1E1F26)
                         )
                     ) {
-                        Text("Move", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(if (isCopyMode) "Copy" else "Move", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }

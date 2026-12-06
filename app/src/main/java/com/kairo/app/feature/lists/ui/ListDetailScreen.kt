@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -305,6 +306,7 @@ fun ListDetailScreen(
     var showCompleteConfirmDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var showAdjustParentGroupDialog by remember { mutableStateOf(false) }
+    var showCopyItemsGroupDialog by remember { mutableStateOf(false) }
 
     // Dialog states
     var showEditListDialog by remember { mutableStateOf(false) }
@@ -760,7 +762,7 @@ fun ListDetailScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .then(if (isSelectionMode) Modifier.padding(bottom = 76.dp) else Modifier)
+                        .then(if (isSelectionMode) Modifier.padding(bottom = 112.dp) else Modifier)
                 ) {
             // Breadcrumbs Navigation Bar (shown when drilled into subtasks)
             if (breadcrumbStack.isNotEmpty()) {
@@ -1097,7 +1099,7 @@ fun ListDetailScreen(
             }
         }
 
-        // Selection Bottom Action Bar (Complete & Delete)
+        // Selection Bottom Action Bar (Complete, Adjust, Copy & Delete)
         if (isSelectionMode) {
             Surface(
                 modifier = Modifier
@@ -1110,14 +1112,13 @@ fun ListDetailScreen(
                 shadowElevation = 8.dp,
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // Left: Selected count badge
+                    // Top Row: Selected count badge
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1146,10 +1147,11 @@ fun ListDetailScreen(
                         )
                     }
 
-                    // Right: Actions (Complete, Adjust & Delete)
+                    // Bottom Row: Actions (Complete, Adjust, Copy & Delete)
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         // Complete Button
                         Surface(
@@ -1160,14 +1162,15 @@ fun ListDetailScreen(
                                     showCompleteConfirmDialog = true
                                 }
                             },
-                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
                             color = KairoSecondary.copy(alpha = 0.18f),
                             border = BorderStroke(1.dp, KairoSecondary.copy(alpha = 0.5f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                horizontalArrangement = Arrangement.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Check,
@@ -1175,11 +1178,12 @@ fun ListDetailScreen(
                                     tint = KairoSecondary,
                                     modifier = Modifier.size(14.dp)
                                 )
+                                Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = "Complete",
                                     color = KairoSecondary,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -1195,14 +1199,15 @@ fun ListDetailScreen(
                                     showAdjustParentGroupDialog = true
                                 }
                             },
-                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
                             color = KairoPrimary.copy(alpha = 0.18f),
                             border = BorderStroke(1.dp, KairoPrimary.copy(alpha = 0.5f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                horizontalArrangement = Arrangement.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.AccountTree,
@@ -1210,11 +1215,49 @@ fun ListDetailScreen(
                                     tint = KairoPrimary,
                                     modifier = Modifier.size(14.dp)
                                 )
+                                Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = "Adjust",
                                     color = KairoPrimary,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+
+                        // Copy Button
+                        Surface(
+                            onClick = {
+                                if (selectedItemIds.isEmpty()) {
+                                    Toast.makeText(context, "No items selected", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    showCopyItemsGroupDialog = true
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xFF38BDF8).copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.5f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = null,
+                                    tint = Color(0xFF38BDF8),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "Copy",
+                                    color = Color(0xFF38BDF8),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -1230,14 +1273,15 @@ fun ListDetailScreen(
                                     showDeleteConfirmDialog = true
                                 }
                             },
-                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
                             color = KairoError.copy(alpha = 0.18f),
                             border = BorderStroke(1.dp, KairoError.copy(alpha = 0.5f))
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                horizontalArrangement = Arrangement.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Delete,
@@ -1245,11 +1289,12 @@ fun ListDetailScreen(
                                     tint = KairoError,
                                     modifier = Modifier.size(14.dp)
                                 )
+                                Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = "Delete",
                                     color = KairoError,
                                     fontWeight = FontWeight.SemiBold,
-                                    fontSize = 11.5.sp,
+                                    fontSize = 11.sp,
                                     maxLines = 1,
                                     softWrap = false
                                 )
@@ -1516,6 +1561,31 @@ if (showDeleteConfirmDialog) {
                 selectedItemIds = emptySet()
                 showAdjustParentGroupDialog = false
                 Toast.makeText(context, "$count item(s) moved", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // Copy Items Group Dialog (Batch Copy via Selection)
+    if (showCopyItemsGroupDialog) {
+        val selectedItems = remember(selectedItemIds, listItems) {
+            listItems.filter { selectedItemIds.contains(it.id) }
+        }
+        AdjustParentGroupDialog(
+            items = selectedItems,
+            allItemsInList = listItems,
+            isCopyMode = true,
+            currentListId = currentList.id,
+            allLists = allListsWithStats.map { it.list },
+            allItems = allItems,
+            onDismiss = { showCopyItemsGroupDialog = false },
+            onMoveConfirmed = { _, _ -> },
+            onCopyConfirmed = { targetListId, newParentId, copySubtasks ->
+                val count = selectedItemIds.size
+                ListRepository.copyItemsToParent(selectedItemIds, targetListId, newParentId, copySubtasks)
+                isSelectionMode = false
+                selectedItemIds = emptySet()
+                showCopyItemsGroupDialog = false
+                Toast.makeText(context, "$count item(s) copied", Toast.LENGTH_SHORT).show()
             }
         )
     }

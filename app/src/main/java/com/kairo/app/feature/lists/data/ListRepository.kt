@@ -749,6 +749,85 @@ object ListRepository {
         moveListsIntoList(setOf(sourceListId), targetListId)
     }
 
+    fun copyListsIntoList(sourceListIds: Set<String>, targetListId: String) {
+        val validSourceIds = sourceListIds.filter { it != targetListId }.toSet()
+        if (validSourceIds.isEmpty()) return
+        val currentLists = _lists.value
+        val targetList = currentLists.find { it.id == targetListId } ?: return
+        val sourceLists = currentLists.filter { validSourceIds.contains(it.id) }
+        if (sourceLists.isEmpty()) return
+
+        val currentItems = _items.value
+        val targetItems = currentItems.filter { it.listId == targetListId }
+        var nextPosition = targetItems.size
+        val now = System.currentTimeMillis()
+        val userCode = targetList.userCode.ifBlank { getUserCodeSafe() }
+
+        val allNewParentItems = mutableListOf<ListItem>()
+        val allClonedItems = mutableListOf<ListItem>()
+
+        sourceLists.forEachIndexed { idx, sourceList ->
+            val sourceItems = currentItems
+                .filter { it.listId == sourceList.id }
+                .sortedBy { it.position }
+
+            val parentItem = ListItem(
+                id = UUID.randomUUID().toString(),
+                userCode = userCode,
+                listId = targetListId,
+                parentId = null,
+                title = sourceList.name,
+                iconName = sourceList.iconName,
+                position = nextPosition++,
+                createdAt = now + idx,
+                updatedAt = now + idx
+            )
+            allNewParentItems.add(parentItem)
+
+            val idMap = sourceItems.associate { it.id to UUID.randomUUID().toString() }
+            val visited = mutableSetOf<String>()
+            val queue = ArrayDeque<ListItem>()
+            sourceItems.filter { it.parentId == null || !idMap.containsKey(it.parentId) }
+                .forEach { queue.add(it) }
+
+            while (queue.isNotEmpty()) {
+                val src = queue.removeFirst()
+                if (!visited.add(src.id)) continue
+                val newId = idMap[src.id] ?: continue
+                val newParentId = if (src.parentId != null && idMap.containsKey(src.parentId)) {
+                    idMap[src.parentId]
+                } else {
+                    parentItem.id
+                }
+                allClonedItems.add(
+                    src.copy(
+                        id = newId,
+                        userCode = userCode,
+                        listId = targetListId,
+                        parentId = newParentId,
+                        createdAt = now,
+                        updatedAt = now
+                    )
+                )
+                sourceItems.filter { it.parentId == src.id && !visited.contains(it.id) }
+                    .forEach { queue.add(it) }
+            }
+        }
+
+        _items.value = currentItems + allNewParentItems + allClonedItems
+        recalculateStats()
+        saveToDisk()
+
+        scope.launch {
+            if (allNewParentItems.isNotEmpty()) {
+                SupabaseClient.upsertListItems(allNewParentItems.map { it.toDto() })
+            }
+            if (allClonedItems.isNotEmpty()) {
+                SupabaseClient.upsertListItems(allClonedItems.map { it.toDto() })
+            }
+        }
+    }
+
     // ==========================================
     // ITEM OPERATIONS
     // ==========================================
@@ -1227,6 +1306,85 @@ object ListRepository {
 
     fun adjustItemParent(itemId: String, newParentId: String?, moveSubtasks: Boolean) {
         adjustItemsParent(setOf(itemId), newParentId, moveSubtasks)
+    }
+
+    fun copyItemsToParent(
+        itemIds: Set<String>,
+        targetListId: String,
+        newParentId: String?,
+        copySubtasks: Boolean
+    ) {
+        if (itemIds.isEmpty()) return
+        val allCurrent = _items.value
+        val byId = allCurrent.associateBy { it.id }
+        val userCode = _lists.value.find { it.id == targetListId }?.userCode?.ifBlank { getUserCodeSafe() }
+            ?: getUserCodeSafe()
+
+        val topRoots = allCurrent.filter { item ->
+            if (!itemIds.contains(item.id)) return@filter false
+            if (!copySubtasks) return@filter true
+            var curr = item.parentId
+            val visited = mutableSetOf(item.id)
+            while (curr != null && visited.add(curr)) {
+                if (itemIds.contains(curr)) return@filter false
+                curr = byId[curr]?.parentId
+            }
+            true
+        }.sortedBy { it.position }
+
+        if (topRoots.isEmpty()) return
+
+        val existingSiblings = allCurrent.filter {
+            it.listId == targetListId && it.parentId == newParentId
+        }
+        var nextRootPos = (existingSiblings.maxOfOrNull { it.position } ?: -1) + 1
+        val now = System.currentTimeMillis()
+
+        val topRootIds = topRoots.map { it.id }.toSet()
+        val idMap = mutableMapOf<String, String>()
+        val waves = mutableListOf<List<ListItem>>()
+
+        var currentWave = topRoots
+        val collected = mutableSetOf<String>()
+        while (currentWave.isNotEmpty()) {
+            currentWave.forEach { src ->
+                collected.add(src.id)
+                idMap[src.id] = UUID.randomUUID().toString()
+            }
+
+            val clonedWave = currentWave.mapIndexed { idx, src ->
+                val isRoot = topRootIds.contains(src.id)
+                src.copy(
+                    id = idMap[src.id]!!,
+                    userCode = userCode,
+                    listId = targetListId,
+                    parentId = if (isRoot) newParentId else (idMap[src.parentId] ?: newParentId),
+                    position = if (isRoot) nextRootPos++ else src.position,
+                    createdAt = now + idx,
+                    updatedAt = now + idx
+                )
+            }
+            waves.add(clonedWave)
+
+            if (!copySubtasks) break
+            val parentWaveIds = currentWave.map { it.id }.toSet()
+            currentWave = allCurrent
+                .filter { it.parentId != null && parentWaveIds.contains(it.parentId) && !collected.contains(it.id) }
+                .sortedBy { it.position }
+        }
+
+        val allCloned = waves.flatten()
+        _items.value = allCurrent + allCloned
+        recalculateStats()
+        saveToDisk()
+
+        scope.launch {
+            waves.forEach { wave ->
+                if (wave.isNotEmpty()) {
+                    SupabaseClient.upsertListItems(wave.map { it.toDto() })
+                }
+            }
+        }
     }
 
     fun getDescendantIds(itemId: String, allItems: List<ListItem> = _items.value): Set<String> {

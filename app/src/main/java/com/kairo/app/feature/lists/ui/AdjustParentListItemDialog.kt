@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.kairo.app.feature.lists.data.ListRepository
 import com.kairo.app.feature.lists.model.ListItem
+import com.kairo.app.feature.lists.model.TaskList
 import com.kairo.app.ui.theme.KairoOutlineVariant
 import com.kairo.app.ui.theme.KairoPrimary
 import com.kairo.app.ui.theme.KairoSurfaceContainer
@@ -79,8 +81,13 @@ fun AdjustParentListItemDialog(
 fun AdjustParentGroupDialog(
     items: List<ListItem>,
     allItemsInList: List<ListItem>,
+    isCopyMode: Boolean = false,
+    currentListId: String? = null,
+    allLists: List<TaskList> = emptyList(),
+    allItems: List<ListItem> = allItemsInList,
     onDismiss: () -> Unit,
     onMoveConfirmed: (newParentId: String?, moveSubtasks: Boolean) -> Unit,
+    onCopyConfirmed: ((targetListId: String, newParentId: String?, copySubtasks: Boolean) -> Unit)? = null,
     onConvertToStandalone: (() -> Unit)? = null
 ) {
     if (items.isEmpty()) {
@@ -90,31 +97,55 @@ fun AdjustParentGroupDialog(
 
     val isSingleItem = items.size == 1
     val singleItem = items.firstOrNull()
+    val effectiveSourceItems = if (isCopyMode && allLists.isNotEmpty()) allItems else allItemsInList
+    val initialListId = currentListId ?: singleItem?.listId ?: allLists.firstOrNull()?.id ?: ""
 
     var searchQuery by remember { mutableStateOf("") }
-    var selectedParentId by remember { mutableStateOf<String?>(if (isSingleItem) singleItem?.parentId else null) }
+    var selectedTargetListId by remember { mutableStateOf(initialListId) }
+    var selectedParentId by remember {
+        mutableStateOf<String?>(if (!isCopyMode && isSingleItem) singleItem?.parentId else null)
+    }
+    var targetListIdForConfirm by remember { mutableStateOf(initialListId) }
     var targetParentId by remember { mutableStateOf<String?>(null) }
     var showMoveOptionsModal by remember { mutableStateOf(false) }
 
     val itemIds = remember(items) { items.map { it.id }.toSet() }
 
-    val hasDirectSubtasks = remember(items, allItemsInList) {
+    val hasDirectSubtasks = remember(items, effectiveSourceItems) {
         items.any { sel ->
-            allItemsInList.any { it.parentId == sel.id && !itemIds.contains(it.id) }
+            effectiveSourceItems.any { it.parentId == sel.id && !itemIds.contains(it.id) }
         }
     }
 
     // Exclude selected items and all their descendants to prevent loops
-    val loopForbiddenIds = remember(items, allItemsInList) {
-        val descendants = items.flatMap { ListRepository.getDescendantIds(it.id, allItemsInList) }.toSet()
+    val loopForbiddenIds = remember(items, effectiveSourceItems) {
+        val descendants = items.flatMap { ListRepository.getDescendantIds(it.id, effectiveSourceItems) }.toSet()
         itemIds + descendants
     }
 
-    val eligibleParents = remember(allItemsInList, loopForbiddenIds, searchQuery) {
-        allItemsInList.filter { candidate ->
+    val listNameById = remember(allLists) { allLists.associate { it.id to it.name } }
+    val itemTitleById = remember(effectiveSourceItems) { effectiveSourceItems.associate { it.id to it.title } }
+
+    val sortedTargetLists = remember(allLists, currentListId, searchQuery) {
+        allLists
+            .filter { searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true) || "top-level".contains(searchQuery, ignoreCase = true) }
+            .sortedBy { if (it.id == currentListId) 0 else 1 }
+    }
+
+    val eligibleParents = remember(effectiveSourceItems, loopForbiddenIds, searchQuery, currentListId, listNameById, itemTitleById) {
+        effectiveSourceItems.filter { candidate ->
             !loopForbiddenIds.contains(candidate.id) &&
-                    (searchQuery.isBlank() || candidate.title.contains(searchQuery, ignoreCase = true))
-        }
+                (searchQuery.isBlank() ||
+                    candidate.title.contains(searchQuery, ignoreCase = true) ||
+                    (listNameById[candidate.listId]?.contains(searchQuery, ignoreCase = true) == true) ||
+                    (candidate.parentId?.let { itemTitleById[it]?.contains(searchQuery, ignoreCase = true) } == true))
+        }.sortedWith(
+            compareBy<ListItem>(
+                { if (currentListId != null && it.listId == currentListId) 0 else 1 },
+                { it.listId },
+                { it.position }
+            )
+        )
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -146,7 +177,7 @@ fun AdjustParentGroupDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.AccountTree,
+                                imageVector = if (isCopyMode) Icons.Default.ContentCopy else Icons.Default.AccountTree,
                                 contentDescription = null,
                                 tint = KairoPrimary,
                                 modifier = Modifier.size(18.dp)
@@ -154,13 +185,17 @@ fun AdjustParentGroupDialog(
                         }
                         Column {
                             Text(
-                                text = "Adjust Parent",
+                                text = if (isCopyMode) "Copy to Parent" else "Adjust Parent",
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = if (isSingleItem) "Move '${singleItem!!.title}'" else "Move ${items.size} selected items",
+                                text = if (isCopyMode) {
+                                    if (isSingleItem) "Copy '${singleItem!!.title}'" else "Copy ${items.size} selected items"
+                                } else {
+                                    if (isSingleItem) "Move '${singleItem!!.title}'" else "Move ${items.size} selected items"
+                                },
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -216,56 +251,113 @@ fun AdjustParentGroupDialog(
                         .heightIn(max = 240.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Option: No Parent (Top-Level)
-                    item {
-                        val isRootSelected = selectedParentId == null
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isRootSelected) KairoPrimary.copy(alpha = 0.12f) else KairoSurfaceContainerLow,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isRootSelected) KairoPrimary.copy(alpha = 0.5f) else KairoOutlineVariant.copy(alpha = 0.18f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedParentId = null }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    // Option(s): Top-Level Items (per list in copy mode, or current list in move mode)
+                    if (isCopyMode && sortedTargetLists.isNotEmpty()) {
+                        items(sortedTargetLists, key = { "top_${it.id}" }) { targetList ->
+                            val isRootSelected = selectedParentId == null && selectedTargetListId == targetList.id
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isRootSelected) KairoPrimary.copy(alpha = 0.12f) else KairoSurfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isRootSelected) KairoPrimary.copy(alpha = 0.5f) else KairoOutlineVariant.copy(alpha = 0.18f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedTargetListId = targetList.id
+                                        selectedParentId = null
+                                    }
                             ) {
-                                RadioButton(
-                                    selected = isRootSelected,
-                                    onClick = { selectedParentId = null },
-                                    colors = RadioButtonDefaults.colors(selectedColor = KairoPrimary)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = Icons.Default.Home,
-                                    contentDescription = null,
-                                    tint = if (isRootSelected) KairoPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Column {
-                                    Text(
-                                        text = "Top-Level Items",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (isRootSelected) KairoPrimary else MaterialTheme.colorScheme.onSurface
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = isRootSelected,
+                                        onClick = {
+                                            selectedTargetListId = targetList.id
+                                            selectedParentId = null
+                                        },
+                                        colors = RadioButtonDefaults.colors(selectedColor = KairoPrimary)
                                     )
-                                    Text(
-                                        text = "No parent (stands as main list items)",
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.Home,
+                                        contentDescription = null,
+                                        tint = if (isRootSelected) KairoPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
                                     )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            text = "Top-Level in \"${targetList.name}\"",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isRootSelected) KairoPrimary else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Copy as root items in ${targetList.name}",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        item {
+                            val isRootSelected = selectedParentId == null
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isRootSelected) KairoPrimary.copy(alpha = 0.12f) else KairoSurfaceContainerLow,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isRootSelected) KairoPrimary.copy(alpha = 0.5f) else KairoOutlineVariant.copy(alpha = 0.18f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { selectedParentId = null }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    RadioButton(
+                                        selected = isRootSelected,
+                                        onClick = { selectedParentId = null },
+                                        colors = RadioButtonDefaults.colors(selectedColor = KairoPrimary)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.Home,
+                                        contentDescription = null,
+                                        tint = if (isRootSelected) KairoPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Column {
+                                        Text(
+                                            text = "Top-Level Items",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isRootSelected) KairoPrimary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "No parent (stands as main list items)",
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Option: Convert to Standalone List (Single item only)
-                    if (isSingleItem && onConvertToStandalone != null) {
+                    // Option: Convert to Standalone List (Single item only, move mode)
+                    if (!isCopyMode && isSingleItem && onConvertToStandalone != null) {
                         item {
                             val isStandaloneSelected = selectedParentId == "__STANDALONE__"
                             Surface(
@@ -316,6 +408,8 @@ fun AdjustParentGroupDialog(
 
                     items(eligibleParents) { candidate ->
                         val isCandidateSelected = selectedParentId == candidate.id
+                        val candidateListName = listNameById[candidate.listId]
+                        val candidateParentTitle = candidate.parentId?.let { itemTitleById[it] }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = if (isCandidateSelected) KairoPrimary.copy(alpha = 0.12f) else KairoSurfaceContainerLow,
@@ -325,7 +419,10 @@ fun AdjustParentGroupDialog(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { selectedParentId = candidate.id }
+                                .clickable {
+                                    selectedTargetListId = candidate.listId
+                                    selectedParentId = candidate.id
+                                }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -333,7 +430,10 @@ fun AdjustParentGroupDialog(
                             ) {
                                 RadioButton(
                                     selected = isCandidateSelected,
-                                    onClick = { selectedParentId = candidate.id },
+                                    onClick = {
+                                        selectedTargetListId = candidate.listId
+                                        selectedParentId = candidate.id
+                                    },
                                     colors = RadioButtonDefaults.colors(selectedColor = KairoPrimary)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -346,11 +446,18 @@ fun AdjustParentGroupDialog(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (candidate.parentId != null) {
+                                    val subInfo = buildList {
+                                        if (isCopyMode && !candidateListName.isNullOrBlank()) add(candidateListName)
+                                        if (!candidateParentTitle.isNullOrBlank()) add("under $candidateParentTitle")
+                                        else if (candidate.parentId != null) add("Sub-item")
+                                    }.joinToString(" • ")
+                                    if (subInfo.isNotEmpty()) {
                                         Text(
-                                            text = "Sub-item",
+                                            text = subInfo,
                                             fontSize = 10.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
                                 }
@@ -361,7 +468,7 @@ fun AdjustParentGroupDialog(
 
                 Spacer(modifier = Modifier.height(18.dp))
 
-                // Actions: Cancel & Move
+                // Actions: Cancel & Move/Copy
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -379,18 +486,21 @@ fun AdjustParentGroupDialog(
 
                     Button(
                         onClick = {
-                            if (selectedParentId == "__STANDALONE__") {
+                            if (!isCopyMode && selectedParentId == "__STANDALONE__") {
                                 onConvertToStandalone?.invoke()
                                 onDismiss()
                                 return@Button
                             }
-                            if (isSingleItem && selectedParentId == singleItem!!.parentId) {
+                            if (!isCopyMode && isSingleItem && selectedParentId == singleItem!!.parentId) {
                                 onDismiss()
                                 return@Button
                             }
                             if (hasDirectSubtasks) {
+                                targetListIdForConfirm = selectedTargetListId
                                 targetParentId = selectedParentId
                                 showMoveOptionsModal = true
+                            } else if (isCopyMode) {
+                                onCopyConfirmed?.invoke(selectedTargetListId, selectedParentId, false)
                             } else {
                                 onMoveConfirmed(selectedParentId, false)
                             }
@@ -404,14 +514,14 @@ fun AdjustParentGroupDialog(
                             contentColor = Color(0xFF1E1F26)
                         )
                     ) {
-                        Text("Apply", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(if (isCopyMode) "Copy" else "Apply", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
         }
     }
 
-    // Modal when item(s) have subtasks: "Move with all subtasks" or "Move only these items"
+    // Modal when item(s) have subtasks: "Move/Copy with all subtasks" or "Move/Copy only these items"
     if (showMoveOptionsModal) {
         AlertDialog(
             onDismissRequest = { showMoveOptionsModal = false },
@@ -419,7 +529,7 @@ fun AdjustParentGroupDialog(
             shape = RoundedCornerShape(20.dp),
             title = {
                 Text(
-                    text = "Move Subtasks?",
+                    text = if (isCopyMode) "Copy Subtasks?" else "Move Subtasks?",
                     fontWeight = FontWeight.Bold,
                     fontSize = 17.sp,
                     color = MaterialTheme.colorScheme.onSurface
@@ -427,10 +537,18 @@ fun AdjustParentGroupDialog(
             },
             text = {
                 Text(
-                    text = if (isSingleItem) {
-                        "'${singleItem!!.title}' has subtasks attached to it. Do you want to move its subtasks along with it, or keep them with the current parent?"
+                    text = if (isCopyMode) {
+                        if (isSingleItem) {
+                            "'${singleItem!!.title}' has subtasks attached to it. Do you want to copy its subtasks along with it, or copy only this item?"
+                        } else {
+                            "Some selected items have subtasks attached to them. Do you want to copy their subtasks along with them, or copy only the selected items?"
+                        }
                     } else {
-                        "Some selected items have subtasks attached to them. Do you want to move their subtasks along with them, or keep them with their current parents?"
+                        if (isSingleItem) {
+                            "'${singleItem!!.title}' has subtasks attached to it. Do you want to move its subtasks along with it, or keep them with the current parent?"
+                        } else {
+                            "Some selected items have subtasks attached to them. Do you want to move their subtasks along with them, or keep them with their current parents?"
+                        }
                     },
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -440,23 +558,38 @@ fun AdjustParentGroupDialog(
                 Button(
                     onClick = {
                         showMoveOptionsModal = false
-                        onMoveConfirmed(targetParentId, true)
+                        if (isCopyMode) {
+                            onCopyConfirmed?.invoke(targetListIdForConfirm, targetParentId, true)
+                        } else {
+                            onMoveConfirmed(targetParentId, true)
+                        }
                     },
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = KairoPrimary, contentColor = Color(0xFF1E1F26))
                 ) {
-                    Text("Move with subtasks", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    Text(if (isCopyMode) "Copy with subtasks" else "Move with subtasks", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 }
             },
             dismissButton = {
                 OutlinedButton(
                     onClick = {
                         showMoveOptionsModal = false
-                        onMoveConfirmed(targetParentId, false)
+                        if (isCopyMode) {
+                            onCopyConfirmed?.invoke(targetListIdForConfirm, targetParentId, false)
+                        } else {
+                            onMoveConfirmed(targetParentId, false)
+                        }
                     },
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text(if (isSingleItem) "Move only this item" else "Move only selected items", fontSize = 12.sp)
+                    Text(
+                        text = if (isCopyMode) {
+                            if (isSingleItem) "Copy only this item" else "Copy only selected items"
+                        } else {
+                            if (isSingleItem) "Move only this item" else "Move only selected items"
+                        },
+                        fontSize = 12.sp
+                    )
                 }
             }
         )
