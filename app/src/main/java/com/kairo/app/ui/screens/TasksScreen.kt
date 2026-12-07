@@ -493,6 +493,7 @@ fun TasksScreen(
                     if (uiState.snoozedExpanded) {
                         items(snoozedList, key = { it.id }) { task ->
                             val hasSubtasks = uiState.allTasks.any { it.parentId == task.id }
+                            val directSubtaskCount = if (hasSubtasks) TaskRepository.getDirectSubtaskCount(task.id, uiState.allTasks) else 0
                             val subtaskProgress = if (hasSubtasks) TaskRepository.getSubtaskProgress(task.id, uiState.allTasks) else null
                             val parentTitle = if (uiState.breadcrumbStack.isEmpty() && task.parentId != null) {
                                 TaskRepository.getParentTask(task, uiState.allTasks)?.title
@@ -503,6 +504,7 @@ fun TasksScreen(
                                 task = task,
                                 hasSubtasks = hasSubtasks,
                                 subtaskProgress = subtaskProgress,
+                                directSubtaskCount = directSubtaskCount,
                                 parentTitle = parentTitle,
                                 onToggleCompletion = {
                                     viewModel.toggleTask(task.id)
@@ -555,6 +557,7 @@ fun TasksScreen(
                     if (uiState.overdueExpanded) {
                         items(overdueList, key = { it.id }) { task ->
                             val hasSubtasks = uiState.allTasks.any { it.parentId == task.id }
+                            val directSubtaskCount = if (hasSubtasks) TaskRepository.getDirectSubtaskCount(task.id, uiState.allTasks) else 0
                             val subtaskProgress = if (hasSubtasks) TaskRepository.getSubtaskProgress(task.id, uiState.allTasks) else null
                             val parentTitle = if (uiState.breadcrumbStack.isEmpty() && task.parentId != null) {
                                 TaskRepository.getParentTask(task, uiState.allTasks)?.title
@@ -565,6 +568,7 @@ fun TasksScreen(
                                 task = task,
                                 hasSubtasks = hasSubtasks,
                                 subtaskProgress = subtaskProgress,
+                                directSubtaskCount = directSubtaskCount,
                                 parentTitle = parentTitle,
                                 onToggleCompletion = {
                                     viewModel.toggleTask(task.id)
@@ -618,6 +622,7 @@ fun TasksScreen(
                     if (uiState.todayExpanded) {
                         items(todayList, key = { it.id }) { task ->
                             val hasSubtasks = uiState.allTasks.any { it.parentId == task.id }
+                            val directSubtaskCount = if (hasSubtasks) TaskRepository.getDirectSubtaskCount(task.id, uiState.allTasks) else 0
                             val subtaskProgress = if (hasSubtasks) TaskRepository.getSubtaskProgress(task.id, uiState.allTasks) else null
                             val parentTitle = if (uiState.breadcrumbStack.isEmpty() && task.parentId != null) {
                                 TaskRepository.getParentTask(task, uiState.allTasks)?.title
@@ -628,6 +633,7 @@ fun TasksScreen(
                                 task = task,
                                 hasSubtasks = hasSubtasks,
                                 subtaskProgress = subtaskProgress,
+                                directSubtaskCount = directSubtaskCount,
                                 parentTitle = parentTitle,
                                 onToggleCompletion = {
                                     viewModel.toggleTask(task.id)
@@ -681,6 +687,7 @@ fun TasksScreen(
                     if (uiState.tomorrowExpanded) {
                         items(tomorrowList, key = { it.id }) { task ->
                             val hasSubtasks = uiState.allTasks.any { it.parentId == task.id }
+                            val directSubtaskCount = if (hasSubtasks) TaskRepository.getDirectSubtaskCount(task.id, uiState.allTasks) else 0
                             val subtaskProgress = if (hasSubtasks) TaskRepository.getSubtaskProgress(task.id, uiState.allTasks) else null
                             val parentTitle = if (uiState.breadcrumbStack.isEmpty() && task.parentId != null) {
                                 TaskRepository.getParentTask(task, uiState.allTasks)?.title
@@ -691,6 +698,7 @@ fun TasksScreen(
                                 task = task,
                                 hasSubtasks = hasSubtasks,
                                 subtaskProgress = subtaskProgress,
+                                directSubtaskCount = directSubtaskCount,
                                 parentTitle = parentTitle,
                                 onToggleCompletion = {
                                     viewModel.toggleTask(task.id)
@@ -748,6 +756,7 @@ fun TasksScreen(
                     if (uiState.upcomingExpanded) {
                         items(upcomingList, key = { it.id }) { task ->
                             val hasSubtasks = uiState.allTasks.any { it.parentId == task.id }
+                            val directSubtaskCount = if (hasSubtasks) TaskRepository.getDirectSubtaskCount(task.id, uiState.allTasks) else 0
                             val subtaskProgress = if (hasSubtasks) TaskRepository.getSubtaskProgress(task.id, uiState.allTasks) else null
                             val parentTitle = if (uiState.breadcrumbStack.isEmpty() && task.parentId != null) {
                                 TaskRepository.getParentTask(task, uiState.allTasks)?.title
@@ -758,6 +767,7 @@ fun TasksScreen(
                                 task = task,
                                 hasSubtasks = hasSubtasks,
                                 subtaskProgress = subtaskProgress,
+                                directSubtaskCount = directSubtaskCount,
                                 parentTitle = parentTitle,
                                 onToggleCompletion = {
                                     viewModel.toggleTask(task.id)
@@ -815,6 +825,7 @@ fun TasksScreen(
                     if (uiState.completedExpanded) {
                         items(completedList, key = { it.id }) { task ->
                             val hasSubtasks = uiState.allTasks.any { it.parentId == task.id }
+                            val directSubtaskCount = if (hasSubtasks) TaskRepository.getDirectSubtaskCount(task.id, uiState.allTasks) else 0
                             val subtaskProgress = if (hasSubtasks) TaskRepository.getSubtaskProgress(task.id, uiState.allTasks) else null
                             val parentTitle = if (uiState.breadcrumbStack.isEmpty() && task.parentId != null) {
                                 TaskRepository.getParentTask(task, uiState.allTasks)?.title
@@ -825,6 +836,7 @@ fun TasksScreen(
                                 task = task,
                                 hasSubtasks = hasSubtasks,
                                 subtaskProgress = subtaskProgress,
+                                directSubtaskCount = directSubtaskCount,
                                 parentTitle = parentTitle,
                                 onToggleCompletion = {
                                     viewModel.toggleTask(task.id)

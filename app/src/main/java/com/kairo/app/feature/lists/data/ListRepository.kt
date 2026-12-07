@@ -387,15 +387,16 @@ object ListRepository {
     private fun recalculateStats() {
         val currentLists = _lists.value
         val currentItems = _items.value
+        val allItemsByList = currentItems.groupBy { it.listId }
         val rootItemsByList = currentItems
             .filter { it.parentId == null }
             .groupBy { it.listId }
 
         val stats = currentLists.map { list ->
-            // Count root items under the list (parentId == null), not deeply nested subtasks
+            val allListItems = allItemsByList[list.id].orEmpty()
             val rootItems = rootItemsByList[list.id].orEmpty()
-            val total = rootItems.size
-            val completed = rootItems.count { it.isCompleted }
+            val total = allListItems.size
+            val completed = allListItems.count { it.isCompleted }
             val active = total - completed
             val isCompleted = (total > 0 && completed == total) || (total == 0 && _completedEmptyListIds.contains(list.id))
             val percentage = if (total > 0) {
@@ -412,6 +413,7 @@ object ListRepository {
                 completedCount = completed,
                 activeCount = active,
                 progressPercentage = percentage,
+                directSubtaskCount = rootItems.size,
                 isCompleted = isCompleted
             )
         }

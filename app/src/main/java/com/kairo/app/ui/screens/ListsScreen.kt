@@ -1323,12 +1323,13 @@ private fun ListOverviewCard(
                 .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left Column: 6-dots Drag Indicator on top + Squircle Checkbox below it (or Selection checkbox)
+            // Left Column: 6-dots Drag Indicator on top + ↳ N direct subtasks + Squircle Checkbox below it (or Selection checkbox)
             ListCardLeadingControl(
                 isCompleted = isAllCompleted,
                 onToggleCompleted = onToggleComplete,
                 isBeingDragged = isBeingDragged,
                 dragHandleModifier = dragHandleModifier,
+                directSubtasksCount = stats.directSubtaskCount,
                 isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
                 onSelectionChange = onSelectionChange

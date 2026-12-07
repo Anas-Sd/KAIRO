@@ -61,6 +61,7 @@ data class ListWithStats(
     val completedCount: Int,
     val activeCount: Int,
     val progressPercentage: Int,
+    val directSubtaskCount: Int = 0,
     val isCompleted: Boolean = (totalCount > 0 && completedCount == totalCount)
 )
 

@@ -154,10 +154,29 @@ object TaskRepository {
         return allTasks.firstOrNull { it.id == pId }
     }
 
+    fun getDirectSubtaskCount(taskId: String, allTasks: List<Task> = _tasks.value): Int =
+        allTasks.count { it.parentId == taskId }
+
     fun getSubtaskProgress(taskId: String, allTasks: List<Task> = _tasks.value): Pair<Int, Int> {
-        val direct = allTasks.filter { it.parentId == taskId }
-        val doneCount = direct.count { it.isCompleted }
-        return Pair(doneCount, direct.size)
+        val byParent = allTasks.groupBy { it.parentId }
+        val queue = ArrayDeque<String>()
+        val visited = HashSet<String>()
+        byParent[taskId]?.forEach { child ->
+            if (visited.add(child.id)) queue.addLast(child.id)
+        }
+        var total = 0
+        var doneCount = 0
+        val byId = allTasks.associateBy { it.id }
+        while (queue.isNotEmpty()) {
+            val id = queue.removeFirst()
+            val t = byId[id] ?: continue
+            total++
+            if (t.isCompleted) doneCount++
+            byParent[id]?.forEach { child ->
+                if (visited.add(child.id)) queue.addLast(child.id)
+            }
+        }
+        return Pair(doneCount, total)
     }
 
     // ==========================================

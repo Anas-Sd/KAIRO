@@ -838,7 +838,14 @@ fun ListDetailScreen(
                         val isBeingDragged = (item.id == draggingItemId)
                         val childSubtasks = listItems.filter { it.parentId == item.id }
                         val hasSubtasks = childSubtasks.isNotEmpty()
-                        val completedSubtasks = childSubtasks.count { it.isCompleted }
+                        val descendantItems = remember(item.id, listItems, hasSubtasks) {
+                            if (!hasSubtasks) emptyList()
+                            else {
+                                val descIds = ListRepository.getDescendantIds(item.id, listItems)
+                                listItems.filter { descIds.contains(it.id) }
+                            }
+                        }
+                        val completedSubtasks = descendantItems.count { it.isCompleted }
                         val breadcrumbPath = if (searchQuery.isNotBlank()) {
                             ListRepository.getBreadcrumbPath(item.id, listItems, currentList.name)
                         } else null
@@ -847,7 +854,8 @@ fun ListDetailScreen(
                             ParentListItemCard(
                                 item = item,
                                 completedSubtasks = completedSubtasks,
-                                totalSubtasks = childSubtasks.size,
+                                totalSubtasks = descendantItems.size,
+                                directSubtasksCount = childSubtasks.size,
                                 breadcrumbPath = breadcrumbPath,
                                 isBeingDragged = isBeingDragged,
                                 dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
@@ -998,7 +1006,14 @@ fun ListDetailScreen(
                                 val isBeingDragged = (completedItem.id == draggingItemId)
                                 val childSubtasks = listItems.filter { it.parentId == completedItem.id }
                                 val hasSubtasks = childSubtasks.isNotEmpty()
-                                val completedCount = childSubtasks.count { it.isCompleted }
+                                val descendantItems = remember(completedItem.id, listItems, hasSubtasks) {
+                                    if (!hasSubtasks) emptyList()
+                                    else {
+                                        val descIds = ListRepository.getDescendantIds(completedItem.id, listItems)
+                                        listItems.filter { descIds.contains(it.id) }
+                                    }
+                                }
+                                val completedCount = descendantItems.count { it.isCompleted }
                                 val breadcrumbPath = if (searchQuery.isNotBlank()) {
                                     ListRepository.getBreadcrumbPath(completedItem.id, listItems, currentList.name)
                                 } else null
@@ -1007,7 +1022,8 @@ fun ListDetailScreen(
                                     ParentListItemCard(
                                         item = completedItem,
                                         completedSubtasks = completedCount,
-                                        totalSubtasks = childSubtasks.size,
+                                        totalSubtasks = descendantItems.size,
+                                        directSubtasksCount = childSubtasks.size,
                                         breadcrumbPath = breadcrumbPath,
                                         isBeingDragged = isBeingDragged,
                                         dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
@@ -1815,6 +1831,7 @@ private fun ParentListItemCard(
     item: ListItem,
     completedSubtasks: Int,
     totalSubtasks: Int,
+    directSubtasksCount: Int = totalSubtasks,
     breadcrumbPath: List<String>? = null,
     isBeingDragged: Boolean = false,
     dragOffsetY: Float = 0f,
@@ -1870,7 +1887,7 @@ private fun ParentListItemCard(
         ) {
             var isLocallyCompleted by remember(item.isCompleted) { mutableStateOf(item.isCompleted) }
 
-            // Left Column: 6-dots Drag Indicator on top + Squircle Checkbox below it
+            // Left Column: 6-dots Drag Indicator on top + ↳ N direct subtasks + Squircle Checkbox below it
             ListCardLeadingControl(
                 isCompleted = if (isSelectionMode) isSelected else isLocallyCompleted,
                 onToggleCompleted = {
@@ -1882,7 +1899,8 @@ private fun ParentListItemCard(
                     }
                 },
                 isBeingDragged = isBeingDragged,
-                dragHandleModifier = if (isSelectionMode) Modifier else dragHandleModifier
+                dragHandleModifier = if (isSelectionMode) Modifier else dragHandleModifier,
+                directSubtasksCount = directSubtasksCount
             )
 
             // Middle block: Icon + Name + % on top, progress bar below them

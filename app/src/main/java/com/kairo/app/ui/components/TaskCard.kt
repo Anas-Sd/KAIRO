@@ -116,6 +116,7 @@ fun TaskCard(
     onAdjustParent: () -> Unit = {},
     hasSubtasks: Boolean = false,
     subtaskProgress: Pair<Int, Int>? = null,
+    directSubtaskCount: Int = 0,
     parentTitle: String? = null,
     onDrillDown: () -> Unit = {},
     onNavigateToParent: (parentId: String) -> Unit = {},
@@ -231,6 +232,31 @@ fun TaskCard(
                     )
                 }
 
+                // Direct subtasks indicator below drag handle (⋮⋮ -> ↳ N -> ☐)
+                if (hasSubtasks) {
+                    val displayDirectCount = if (directSubtaskCount > 0) directSubtaskCount else (subtaskProgress?.second ?: 0)
+                    if (displayDirectCount > 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SubdirectoryArrowRight,
+                                contentDescription = "$displayDirectCount direct subtasks",
+                                tint = KairoPrimary,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = "$displayDirectCount",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = KairoPrimary,
+                                lineHeight = 10.sp
+                            )
+                        }
+                    }
+                }
+
                 // Small Selection Checkbox below grabbing icon when in select mode
                 if (isSelectionMode) {
                     Box(
@@ -281,16 +307,6 @@ fun TaskCard(
                             )
                         }
                     }
-                }
-
-                if (hasSubtasks) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Icon(
-                        imageVector = Icons.Default.SubdirectoryArrowRight,
-                        contentDescription = "Has subtasks",
-                        tint = KairoPrimary,
-                        modifier = Modifier.size(15.dp)
-                    )
                 }
             }
 
