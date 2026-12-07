@@ -45,6 +45,9 @@ object ManageRepository {
     @Volatile
     private var lastUpdatedAt: Long = 0L
 
+    private val saveLock = Any()
+    private val savingBucketIds = mutableSetOf<String>()
+
     init {
         if (KairoApplication.isInitialized) {
             scope.launch {
@@ -277,15 +280,18 @@ object ManageRepository {
         val nextBuckets = _buckets.value.map { b ->
             if (b.bucketId != targetBucket.bucketId) b
             else {
-                val nextOrder = b.orderedItemIds.toMutableList()
-                if (parentId == null) {
-                    if (insertIndex != null && insertIndex in 0..nextOrder.size) {
-                        nextOrder.add(insertIndex, staged.id)
-                    } else {
-                        nextOrder.add(staged.id)
+                if (b.stagedItems.any { it.id == staged.id }) b
+                else {
+                    val nextOrder = b.orderedItemIds.toMutableList()
+                    if (parentId == null && !nextOrder.contains(staged.id)) {
+                        if (insertIndex != null && insertIndex in 0..nextOrder.size) {
+                            nextOrder.add(insertIndex, staged.id)
+                        } else {
+                            nextOrder.add(staged.id)
+                        }
                     }
+                    b.copy(stagedItems = b.stagedItems + staged, orderedItemIds = nextOrder)
                 }
-                b.copy(stagedItems = b.stagedItems + staged, orderedItemIds = nextOrder)
             }
         }
         commit(nextInbox, nextBuckets, now)
@@ -341,7 +347,10 @@ object ManageRepository {
                             nextOrder.add(stagedId)
                         }
                     }
-                    b.copy(stagedItems = b.stagedItems + movingItems, orderedItemIds = nextOrder)
+                    b.copy(
+                        stagedItems = b.stagedItems.filterNot { movingIds.contains(it.id) } + movingItems,
+                        orderedItemIds = nextOrder
+                    )
                 }
                 else -> b
             }
@@ -481,72 +490,85 @@ object ManageRepository {
         commit(_inboxItems.value, nextBuckets)
     }
 
-    fun saveBucket(bucketId: String, existingDirectChildren: List<ListItem>) {
-        val bucket = _buckets.value.find { it.bucketId == bucketId } ?: return
-        val rootParentId = if (bucket.targetType == "item") bucket.targetId else null
-        val staged = bucket.stagedItems
+    fun saveBucket(bucketId: String, existingDirectChildren: List<ListItem>): Boolean {
+        val bucket = synchronized(saveLock) {
+            if (savingBucketIds.contains(bucketId)) return false
+            val found = _buckets.value.find { it.bucketId == bucketId } ?: return false
+            savingBucketIds.add(bucketId)
+            found
+        }
 
-        val directIds = (existingDirectChildren.map { it.id } + staged.filter { it.parentId == null }.map { it.id }).toSet()
-        val orderedIds = bucket.orderedItemIds.filter { directIds.contains(it) } +
-            directIds.filterNot { bucket.orderedItemIds.contains(it) }
+        try {
+            val rootParentId = if (bucket.targetType == "item") bucket.targetId else null
+            val staged = bucket.stagedItems.distinctBy { it.id }
 
-        val existingIdsSet = ListRepository.items.value.map { it.id }.toSet()
-        val stagedIdsSet = staged.map { it.id }.toSet()
-        val createdIdMap = mutableMapOf<String, String>()
+            val directIds = (existingDirectChildren.map { it.id } + staged.filter { it.parentId == null }.map { it.id }).toSet()
+            val orderedIds = bucket.orderedItemIds.filter { directIds.contains(it) } +
+                directIds.filterNot { bucket.orderedItemIds.contains(it) }
 
-        var remaining = staged
-        var guard = 0
-        while (remaining.isNotEmpty() && guard < 15) {
-            guard++
-            val ready = mutableListOf<ManageStagedItem>()
-            val notReady = mutableListOf<ManageStagedItem>()
-            for (s in remaining) {
-                val pReady = s.parentId == null ||
-                    (!stagedIdsSet.contains(s.parentId) && existingIdsSet.contains(s.parentId)) ||
-                    createdIdMap.containsKey(s.parentId)
-                if (pReady) ready.add(s) else notReady.add(s)
-            }
-            if (ready.isEmpty()) break
+            val existingIdsSet = ListRepository.items.value.map { it.id }.toSet()
+            val stagedIdsSet = staged.map { it.id }.toSet()
+            val createdIdMap = mutableMapOf<String, String>()
 
-            ready.forEach { s ->
-                val resolvedParentId = if (s.parentId == null) rootParentId else (createdIdMap[s.parentId] ?: s.parentId)
-                val created = ListRepository.addListItem(
-                    listId = bucket.listId,
-                    title = s.title,
-                    iconName = s.iconName,
-                    notes = s.notes,
-                    targetDate = s.targetDate,
-                    targetDateMillis = s.targetDateMillis,
-                    parentId = resolvedParentId
-                )
-                if (s.isCompleted) {
-                    ListRepository.updateListItem(
-                        created.copy(isCompleted = true, completedAt = System.currentTimeMillis())
-                    )
+            var remaining = staged
+            var guard = 0
+            while (remaining.isNotEmpty() && guard < 15) {
+                guard++
+                val ready = mutableListOf<ManageStagedItem>()
+                val notReady = mutableListOf<ManageStagedItem>()
+                for (s in remaining) {
+                    val pReady = s.parentId == null ||
+                        (!stagedIdsSet.contains(s.parentId) && existingIdsSet.contains(s.parentId)) ||
+                        createdIdMap.containsKey(s.parentId)
+                    if (pReady) ready.add(s) else notReady.add(s)
                 }
-                createdIdMap[s.id] = created.id
+                if (ready.isEmpty()) break
+
+                ready.forEach { s ->
+                    val resolvedParentId = if (s.parentId == null) rootParentId else (createdIdMap[s.parentId] ?: s.parentId)
+                    val created = ListRepository.addListItem(
+                        listId = bucket.listId,
+                        title = s.title,
+                        iconName = s.iconName,
+                        notes = s.notes,
+                        targetDate = s.targetDate,
+                        targetDateMillis = s.targetDateMillis,
+                        parentId = resolvedParentId
+                    )
+                    if (s.isCompleted) {
+                        ListRepository.updateListItem(
+                            created.copy(isCompleted = true, completedAt = System.currentTimeMillis())
+                        )
+                    }
+                    createdIdMap[s.id] = created.id
+                }
+                remaining = notReady
             }
-            remaining = notReady
-        }
 
-        // Apply final mixed display order to direct children of this bucket
-        val freshDirect = ListRepository.items.value.filter {
-            it.listId == bucket.listId && it.parentId == rootParentId
-        }
-        val finalOrder = mutableListOf<ListItem>()
-        orderedIds.forEach { origId ->
-            val mapped = createdIdMap[origId] ?: origId
-            freshDirect.find { it.id == mapped }?.let { finalOrder.add(it) }
-        }
-        freshDirect.forEach { extra ->
-            if (finalOrder.none { it.id == extra.id }) finalOrder.add(extra)
-        }
-        if (finalOrder.isNotEmpty()) {
-            ListRepository.reorderItems(bucket.listId, finalOrder)
-        }
+            // Apply final mixed display order to direct children of this bucket
+            val freshDirect = ListRepository.items.value.filter {
+                it.listId == bucket.listId && it.parentId == rootParentId
+            }
+            val finalOrder = mutableListOf<ListItem>()
+            orderedIds.forEach { origId ->
+                val mapped = createdIdMap[origId] ?: origId
+                freshDirect.find { it.id == mapped }?.let { finalOrder.add(it) }
+            }
+            freshDirect.forEach { extra ->
+                if (finalOrder.none { it.id == extra.id }) finalOrder.add(extra)
+            }
+            if (finalOrder.isNotEmpty()) {
+                ListRepository.reorderItems(bucket.listId, finalOrder)
+            }
 
-        val nextBuckets = _buckets.value.filterNot { it.bucketId == bucketId }
-        commit(_inboxItems.value, nextBuckets)
+            val nextBuckets = _buckets.value.filterNot { it.bucketId == bucketId }
+            commit(_inboxItems.value, nextBuckets)
+            return true
+        } finally {
+            synchronized(saveLock) {
+                savingBucketIds.remove(bucketId)
+            }
+        }
     }
 
     fun discardBucket(bucketId: String) {

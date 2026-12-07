@@ -541,14 +541,18 @@ fun ManageScreen(
                                     }
                                 },
                                 onSaveBucket = { existingDirectChildren ->
-                                    val label = if (bucket.targetType == "item") targetItemObj?.title ?: "Parent" else listObj?.name ?: "List"
-                                    savingAnimatingBucketIds = savingAnimatingBucketIds + bucket.bucketId
-                                    scope.launch {
-                                        delay(230L)
-                                        ManageRepository.saveBucket(bucket.bucketId, existingDirectChildren)
-                                        bucketBoundsMap.remove(bucket.bucketId)
-                                        savingAnimatingBucketIds = savingAnimatingBucketIds - bucket.bucketId
-                                        Toast.makeText(context, "Saved \"$label\" to Lists tab", Toast.LENGTH_SHORT).show()
+                                    if (!savingAnimatingBucketIds.contains(bucket.bucketId)) {
+                                        val label = if (bucket.targetType == "item") targetItemObj?.title ?: "Parent" else listObj?.name ?: "List"
+                                        savingAnimatingBucketIds = savingAnimatingBucketIds + bucket.bucketId
+                                        scope.launch {
+                                            delay(230L)
+                                            val saved = ManageRepository.saveBucket(bucket.bucketId, existingDirectChildren)
+                                            bucketBoundsMap.remove(bucket.bucketId)
+                                            savingAnimatingBucketIds = savingAnimatingBucketIds - bucket.bucketId
+                                            if (saved) {
+                                                Toast.makeText(context, "Saved \"$label\" to Lists tab", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
                                     }
                                 },
                                 onDiscardBucket = {
