@@ -1252,11 +1252,17 @@ object ListRepository {
         }
     }
 
-    fun adjustItemsParent(itemIds: Set<String>, newParentId: String?, moveSubtasks: Boolean) {
+    fun adjustItemsParent(
+        itemIds: Set<String>,
+        newParentId: String?,
+        moveSubtasks: Boolean,
+        targetListId: String? = null
+    ) {
         if (itemIds.isEmpty()) return
         val allCurrent = _items.value
         val targets = allCurrent.filter { itemIds.contains(it.id) }
         if (targets.isEmpty()) return
+        val byId = allCurrent.associateBy { it.id }
 
         // Prevent cycle: newParentId cannot be in any target's descendants, nor can it be any target itself
         if (newParentId != null) {
@@ -1267,30 +1273,63 @@ object ListRepository {
             }
         }
 
+        // Determine top-most selected items (whose ancestors are not also selected)
+        val topRootIds = targets.filter { item ->
+            var curr = item.parentId
+            val seen = mutableSetOf(item.id)
+            var hasSelectedAncestor = false
+            while (curr != null && seen.add(curr)) {
+                if (itemIds.contains(curr)) {
+                    hasSelectedAncestor = true
+                    break
+                }
+                curr = byId[curr]?.parentId
+            }
+            !hasSelectedAncestor
+        }.map { it.id }.toSet()
+
+        val allDescendantIds = if (moveSubtasks) {
+            itemIds.flatMap { getDescendantIds(it, allCurrent) }.toSet()
+        } else {
+            emptySet()
+        }
+
         val affectedItems = mutableListOf<ListItem>()
         val now = System.currentTimeMillis()
 
         if (moveSubtasks) {
-            // Move targets under newParentId; children remain attached to targets
+            // Move topRoots under (targetListId, newParentId); descendants (including selected ones) remain attached under their selected ancestor and follow targetListId
             val updated = allCurrent.map { item ->
-                if (itemIds.contains(item.id)) {
-                    val itm = item.copy(parentId = newParentId, updatedAt = now)
+                if (topRootIds.contains(item.id)) {
+                    val destList = targetListId ?: item.listId
+                    val itm = item.copy(listId = destList, parentId = newParentId, updatedAt = now)
                     affectedItems.add(itm)
                     itm
+                } else if (itemIds.contains(item.id) || allDescendantIds.contains(item.id)) {
+                    val destList = targetListId ?: item.listId
+                    if (destList != item.listId) {
+                        val itm = item.copy(listId = destList, updatedAt = now)
+                        affectedItems.add(itm)
+                        itm
+                    } else item
                 } else item
             }
             _items.value = updated
         } else {
-            // Leave subtasks attached to the respective target's original parent, move only target items
-            val targetOriginalParentMap = targets.associate { it.id to it.parentId }
+            // Climb past any selected ancestors to keep non-selected children attached cleanly
             val updated = allCurrent.map { item ->
                 if (itemIds.contains(item.id)) {
-                    val itm = item.copy(parentId = newParentId, updatedAt = now)
+                    val destList = targetListId ?: item.listId
+                    val itm = item.copy(listId = destList, parentId = newParentId, updatedAt = now)
                     affectedItems.add(itm)
                     itm
-                } else if (targetOriginalParentMap.containsKey(item.parentId)) {
-                    val newChildParent = targetOriginalParentMap[item.parentId]
-                    val itm = item.copy(parentId = newChildParent, updatedAt = now)
+                } else if (item.parentId != null && itemIds.contains(item.parentId)) {
+                    var fallbackParent: String? = byId[item.parentId]?.parentId
+                    val seen = mutableSetOf(item.id, item.parentId!!)
+                    while (fallbackParent != null && itemIds.contains(fallbackParent) && seen.add(fallbackParent)) {
+                        fallbackParent = byId[fallbackParent]?.parentId
+                    }
+                    val itm = item.copy(parentId = fallbackParent, updatedAt = now)
                     affectedItems.add(itm)
                     itm
                 } else item

@@ -87,6 +87,7 @@ fun AdjustParentGroupDialog(
     allItems: List<ListItem> = allItemsInList,
     onDismiss: () -> Unit,
     onMoveConfirmed: (newParentId: String?, moveSubtasks: Boolean) -> Unit,
+    onMoveCrossListConfirmed: ((targetListId: String, newParentId: String?, moveSubtasks: Boolean) -> Unit)? = null,
     onCopyConfirmed: ((targetListId: String, newParentId: String?, copySubtasks: Boolean) -> Unit)? = null,
     onConvertToStandalone: (() -> Unit)? = null
 ) {
@@ -97,7 +98,8 @@ fun AdjustParentGroupDialog(
 
     val isSingleItem = items.size == 1
     val singleItem = items.firstOrNull()
-    val effectiveSourceItems = if (isCopyMode && allLists.isNotEmpty()) allItems else allItemsInList
+    val allowCrossList = allLists.isNotEmpty() && (isCopyMode || onMoveCrossListConfirmed != null)
+    val effectiveSourceItems = if (allowCrossList) allItems else allItemsInList
     val initialListId = currentListId ?: singleItem?.listId ?: allLists.firstOrNull()?.id ?: ""
 
     var searchQuery by remember { mutableStateOf("") }
@@ -251,8 +253,8 @@ fun AdjustParentGroupDialog(
                         .heightIn(max = 240.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // Option(s): Top-Level Items (per list in copy mode, or current list in move mode)
-                    if (isCopyMode && sortedTargetLists.isNotEmpty()) {
+                    // Option(s): Top-Level Items (per list in copy/cross-list mode, or current list in move mode)
+                    if (allowCrossList && sortedTargetLists.isNotEmpty()) {
                         items(sortedTargetLists, key = { "top_${it.id}" }) { targetList ->
                             val isRootSelected = selectedParentId == null && selectedTargetListId == targetList.id
                             Surface(
@@ -447,7 +449,7 @@ fun AdjustParentGroupDialog(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     val subInfo = buildList {
-                                        if (isCopyMode && !candidateListName.isNullOrBlank()) add(candidateListName)
+                                        if (allowCrossList && !candidateListName.isNullOrBlank()) add(candidateListName)
                                         if (!candidateParentTitle.isNullOrBlank()) add("under $candidateParentTitle")
                                         else if (candidate.parentId != null) add("Sub-item")
                                     }.joinToString(" • ")
@@ -491,7 +493,7 @@ fun AdjustParentGroupDialog(
                                 onDismiss()
                                 return@Button
                             }
-                            if (!isCopyMode && isSingleItem && selectedParentId == singleItem!!.parentId) {
+                            if (!isCopyMode && isSingleItem && selectedParentId == singleItem!!.parentId && (!allowCrossList || selectedTargetListId == singleItem.listId)) {
                                 onDismiss()
                                 return@Button
                             }
@@ -501,6 +503,8 @@ fun AdjustParentGroupDialog(
                                 showMoveOptionsModal = true
                             } else if (isCopyMode) {
                                 onCopyConfirmed?.invoke(selectedTargetListId, selectedParentId, false)
+                            } else if (onMoveCrossListConfirmed != null) {
+                                onMoveCrossListConfirmed.invoke(selectedTargetListId, selectedParentId, false)
                             } else {
                                 onMoveConfirmed(selectedParentId, false)
                             }
@@ -560,6 +564,8 @@ fun AdjustParentGroupDialog(
                         showMoveOptionsModal = false
                         if (isCopyMode) {
                             onCopyConfirmed?.invoke(targetListIdForConfirm, targetParentId, true)
+                        } else if (onMoveCrossListConfirmed != null) {
+                            onMoveCrossListConfirmed.invoke(targetListIdForConfirm, targetParentId, true)
                         } else {
                             onMoveConfirmed(targetParentId, true)
                         }
@@ -576,6 +582,8 @@ fun AdjustParentGroupDialog(
                         showMoveOptionsModal = false
                         if (isCopyMode) {
                             onCopyConfirmed?.invoke(targetListIdForConfirm, targetParentId, false)
+                        } else if (onMoveCrossListConfirmed != null) {
+                            onMoveCrossListConfirmed.invoke(targetListIdForConfirm, targetParentId, false)
                         } else {
                             onMoveConfirmed(targetParentId, false)
                         }

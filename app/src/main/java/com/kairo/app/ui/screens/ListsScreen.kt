@@ -83,6 +83,7 @@ import com.kairo.app.feature.lists.model.ListIconCatalog
 import com.kairo.app.feature.lists.model.ListIconDisplay
 import com.kairo.app.feature.lists.model.ListWithStats
 import com.kairo.app.feature.lists.model.TaskList
+import com.kairo.app.feature.lists.ui.AdjustParentGroupDialog
 import com.kairo.app.feature.lists.ui.AdjustParentListDialog
 import com.kairo.app.feature.lists.ui.AdjustParentListsDialog
 import com.kairo.app.feature.lists.ui.CreateListDialog
@@ -149,11 +150,14 @@ fun ListsScreen(
     // Multi-selection state
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedListIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedItemIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var completedExpanded by remember { mutableStateOf(false) }
     var showDeleteWarningDialog by remember { mutableStateOf(false) }
     var showCompleteWarningDialog by remember { mutableStateOf(false) }
     var showAdjustParentListsDialog by remember { mutableStateOf(false) }
     var showCopyListsDialog by remember { mutableStateOf(false) }
+    var showAdjustSearchedItemsDialog by remember { mutableStateOf(false) }
+    var showCopySearchedItemsDialog by remember { mutableStateOf(false) }
 
     // Navigation state to Dedicated List Details Page
     var selectedListId by remember { mutableStateOf<String?>(null) }
@@ -169,8 +173,11 @@ fun ListsScreen(
             searchQuery = ""
             isSelectionMode = false
             selectedListIds = emptySet()
+            selectedItemIds = emptySet()
             showAdjustParentListsDialog = false
             showCopyListsDialog = false
+            showAdjustSearchedItemsDialog = false
+            showCopySearchedItemsDialog = false
             listState.scrollToItem(0)
         }
     }
@@ -194,7 +201,11 @@ fun ListsScreen(
     BackHandler(enabled = isSelectionMode) {
         isSelectionMode = false
         selectedListIds = emptySet()
+        selectedItemIds = emptySet()
         showAdjustParentListsDialog = false
+        showCopyListsDialog = false
+        showAdjustSearchedItemsDialog = false
+        showCopySearchedItemsDialog = false
     }
 
     BackHandler(enabled = !isSelectionMode && isSearchActive) {
@@ -230,14 +241,26 @@ fun ListsScreen(
         }
     }
 
-    val matchingItems = remember(allItems, searchQuery) {
+    val matchingItems = remember(allItems, searchQuery, lockedListPins, unlockedListIds) {
         if (searchQuery.isBlank()) {
             emptyList()
         } else {
             allItems.filter {
-                it.title.contains(searchQuery, ignoreCase = true) ||
-                    (it.notes?.contains(searchQuery, ignoreCase = true) == true)
+                !ListRepository.isListLocked(it.listId) &&
+                    (it.title.contains(searchQuery, ignoreCase = true) ||
+                        (it.notes?.contains(searchQuery, ignoreCase = true) == true))
             }
+        }
+    }
+
+    LaunchedEffect(isSelectionMode, searchQuery, matchingLists, matchingItems) {
+        if (isSelectionMode) {
+            val validListIds = matchingLists.map { it.list.id }.toSet()
+            val validItemIds = matchingItems.map { it.id }.toSet()
+            val prunedLists = selectedListIds.intersect(validListIds)
+            val prunedItems = selectedItemIds.intersect(validItemIds)
+            if (prunedLists != selectedListIds) selectedListIds = prunedLists
+            if (prunedItems != selectedItemIds) selectedItemIds = prunedItems
         }
     }
 
@@ -299,51 +322,99 @@ fun ListsScreen(
     Scaffold(
         topBar = {
             if (isSelectionMode) {
-                Row(
+                val totalSelectedCount = selectedListIds.size + selectedItemIds.size
+                val visibleListIds = remember(matchingLists) { matchingLists.map { it.list.id }.toSet() }
+                val visibleItemIds = remember(matchingItems) { matchingItems.map { it.id }.toSet() }
+                val allVisibleSelected = (visibleListIds.isNotEmpty() || visibleItemIds.isNotEmpty()) &&
+                    visibleListIds.all { selectedListIds.contains(it) } &&
+                    visibleItemIds.all { selectedItemIds.contains(it) }
+
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
                         .background(KairoBackground)
-                        .padding(horizontal = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp)
+                            .padding(horizontal = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        IconButton(onClick = {
-                            isSelectionMode = false
-                            selectedListIds = emptySet()
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "Cancel selection",
-                                tint = MaterialTheme.colorScheme.onSurface
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IconButton(onClick = {
+                                isSelectionMode = false
+                                selectedListIds = emptySet()
+                                selectedItemIds = emptySet()
+                            }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Cancel selection",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Text(
+                                text = if (totalSelectedCount == 0) {
+                                    if (searchQuery.isNotBlank()) "Select results" else "Select lists"
+                                } else {
+                                    "$totalSelectedCount selected"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        Text(
-                            text = if (selectedListIds.isEmpty()) "Select lists" else "${selectedListIds.size} selected",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+
+                        // Select All / Deselect All scoped strictly to visible lists/search results
+                        TextButton(onClick = {
+                            if (allVisibleSelected) {
+                                selectedListIds = emptySet()
+                                selectedItemIds = emptySet()
+                            } else {
+                                selectedListIds = visibleListIds
+                                selectedItemIds = visibleItemIds
+                            }
+                        }) {
+                            Text(
+                                text = if (allVisibleSelected) "Deselect All" else "Select All",
+                                color = KairoPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp
+                            )
+                        }
                     }
 
-                    // Select All / Deselect All
-                    TextButton(onClick = {
-                        selectedListIds = if (selectedListIds.size == allListsWithStats.size) {
-                            emptySet()
-                        } else {
-                            allListsWithStats.map { it.list.id }.toSet()
+                    if (searchQuery.isNotBlank()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Search: \"$searchQuery\"",
+                                fontSize = 12.sp,
+                                color = KairoPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    isSearchActive = false
+                                    selectedListIds = emptySet()
+                                    selectedItemIds = emptySet()
+                                }
+                            ) {
+                                Text("Clear Search", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
-                    }) {
-                        Text(
-                            text = if (selectedListIds.size == allListsWithStats.size) "Deselect All" else "Select All",
-                            color = KairoPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp
-                        )
                     }
                 }
             } else {
@@ -381,6 +452,7 @@ fun ListsScreen(
                                 dismissMenu()
                                 isSelectionMode = true
                                 selectedListIds = emptySet()
+                                selectedItemIds = emptySet()
                             }
                         )
                     }
@@ -575,11 +647,13 @@ fun ListsScreen(
                                         isBeingDragged = false,
                                         dragOffsetY = 0f,
                                         dragHandleModifier = Modifier,
-                                        isSelectionMode = false,
-                                        isSelected = false,
+                                        isSelectionMode = isSelectionMode,
+                                        isSelected = selectedListIds.contains(stats.list.id),
                                         isLocked = isLocked,
                                         hasPin = hasPin,
-                                        onSelectionChange = {},
+                                        onSelectionChange = { checked ->
+                                            selectedListIds = if (checked) selectedListIds + stats.list.id else selectedListIds - stats.list.id
+                                        },
                                         onToggleComplete = {
                                             ListRepository.setListCompleted(stats.list.id, !stats.isCompleted)
                                         },
@@ -618,6 +692,11 @@ fun ListsScreen(
                                     SearchListItemRow(
                                         item = item,
                                         breadcrumbPath = breadcrumbPath,
+                                        isSelectionMode = isSelectionMode,
+                                        isSelected = selectedItemIds.contains(item.id),
+                                        onSelectionChange = { checked ->
+                                            selectedItemIds = if (checked) selectedItemIds + item.id else selectedItemIds - item.id
+                                        },
                                         onClick = {
                                             val isLocked = ListRepository.isListLocked(item.listId)
                                             if (isLocked) {
@@ -781,21 +860,22 @@ fun ListsScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         // Top Row: Selected count badge
+                        val totalSelectedCount = selectedListIds.size + selectedItemIds.size
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (selectedListIds.isNotEmpty()) KairoPrimary.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f),
+                                color = if (totalSelectedCount > 0) KairoPrimary.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f),
                                 border = BorderStroke(
                                     width = 1.dp,
-                                    color = if (selectedListIds.isNotEmpty()) KairoPrimary.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.1f)
+                                    color = if (totalSelectedCount > 0) KairoPrimary.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.1f)
                                 )
                             ) {
                                 Text(
-                                    text = "${selectedListIds.size}",
-                                    color = if (selectedListIds.isNotEmpty()) KairoPrimary else Color.White,
+                                    text = "$totalSelectedCount",
+                                    color = if (totalSelectedCount > 0) KairoPrimary else Color.White,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
@@ -818,8 +898,8 @@ fun ListsScreen(
                             // Complete Button
                             Surface(
                                 onClick = {
-                                    if (selectedListIds.isEmpty()) {
-                                        Toast.makeText(context, "No lists selected", Toast.LENGTH_SHORT).show()
+                                    if (totalSelectedCount == 0) {
+                                        Toast.makeText(context, "Nothing selected", Toast.LENGTH_SHORT).show()
                                     } else {
                                         showCompleteWarningDialog = true
                                     }
@@ -855,8 +935,12 @@ fun ListsScreen(
                             // Adjust Parent Button
                             Surface(
                                 onClick = {
-                                    if (selectedListIds.isEmpty()) {
-                                        Toast.makeText(context, "No lists selected", Toast.LENGTH_SHORT).show()
+                                    if (totalSelectedCount == 0) {
+                                        Toast.makeText(context, "Nothing selected", Toast.LENGTH_SHORT).show()
+                                    } else if (selectedListIds.isNotEmpty() && selectedItemIds.isNotEmpty()) {
+                                        Toast.makeText(context, "Select either lists or items to adjust", Toast.LENGTH_SHORT).show()
+                                    } else if (selectedItemIds.isNotEmpty()) {
+                                        showAdjustSearchedItemsDialog = true
                                     } else {
                                         showAdjustParentListsDialog = true
                                     }
@@ -892,8 +976,12 @@ fun ListsScreen(
                             // Copy Button
                             Surface(
                                 onClick = {
-                                    if (selectedListIds.isEmpty()) {
-                                        Toast.makeText(context, "No lists selected", Toast.LENGTH_SHORT).show()
+                                    if (totalSelectedCount == 0) {
+                                        Toast.makeText(context, "Nothing selected", Toast.LENGTH_SHORT).show()
+                                    } else if (selectedListIds.isNotEmpty() && selectedItemIds.isNotEmpty()) {
+                                        Toast.makeText(context, "Select either lists or items to copy", Toast.LENGTH_SHORT).show()
+                                    } else if (selectedItemIds.isNotEmpty()) {
+                                        showCopySearchedItemsDialog = true
                                     } else {
                                         showCopyListsDialog = true
                                     }
@@ -929,8 +1017,8 @@ fun ListsScreen(
                             // Delete Button
                             Surface(
                                 onClick = {
-                                    if (selectedListIds.isEmpty()) {
-                                        Toast.makeText(context, "No lists selected", Toast.LENGTH_SHORT).show()
+                                    if (totalSelectedCount == 0) {
+                                        Toast.makeText(context, "Nothing selected", Toast.LENGTH_SHORT).show()
                                     } else {
                                         showDeleteWarningDialog = true
                                     }
@@ -1058,10 +1146,72 @@ fun ListsScreen(
                 val targetList = allListsWithStats.find { it.list.id == targetListId }?.list
                 ListRepository.copyListsIntoList(selectedListIds, targetListId)
                 selectedListIds = emptySet()
+                selectedItemIds = emptySet()
                 isSelectionMode = false
                 showCopyListsDialog = false
                 val targetName = targetList?.name ?: "target list"
                 Toast.makeText(context, "$count list(s) copied into $targetName", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // Adjust Parent for Selected Searched Items Dialog (Cross-List)
+    if (showAdjustSearchedItemsDialog) {
+        val selectedItems = remember(selectedItemIds, allItems) {
+            allItems.filter { selectedItemIds.contains(it.id) }
+        }
+        AdjustParentGroupDialog(
+            items = selectedItems,
+            allItemsInList = selectedItems.firstOrNull()?.let { first ->
+                allItems.filter { it.listId == first.listId }
+            } ?: emptyList(),
+            currentListId = selectedItems.firstOrNull()?.listId,
+            allLists = allListsWithStats.filter { !ListRepository.isListLocked(it.list.id) }.map { it.list },
+            allItems = allItems.filter { !ListRepository.isListLocked(it.listId) },
+            onDismiss = { showAdjustSearchedItemsDialog = false },
+            onMoveConfirmed = { newParentId, moveSubtasks ->
+                val count = selectedItemIds.size
+                ListRepository.adjustItemsParent(selectedItemIds, newParentId, moveSubtasks)
+                selectedItemIds = emptySet()
+                selectedListIds = emptySet()
+                isSelectionMode = false
+                showAdjustSearchedItemsDialog = false
+                Toast.makeText(context, "$count item(s) moved", Toast.LENGTH_SHORT).show()
+            },
+            onMoveCrossListConfirmed = { targetListId, newParentId, moveSubtasks ->
+                val count = selectedItemIds.size
+                ListRepository.adjustItemsParent(selectedItemIds, newParentId, moveSubtasks, targetListId)
+                selectedItemIds = emptySet()
+                selectedListIds = emptySet()
+                isSelectionMode = false
+                showAdjustSearchedItemsDialog = false
+                Toast.makeText(context, "$count item(s) moved", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+
+    // Copy Selected Searched Items Dialog (Cross-List)
+    if (showCopySearchedItemsDialog) {
+        val selectedItems = remember(selectedItemIds, allItems) {
+            allItems.filter { selectedItemIds.contains(it.id) }
+        }
+        AdjustParentGroupDialog(
+            items = selectedItems,
+            allItemsInList = emptyList(),
+            isCopyMode = true,
+            currentListId = selectedItems.firstOrNull()?.listId,
+            allLists = allListsWithStats.filter { !ListRepository.isListLocked(it.list.id) }.map { it.list },
+            allItems = allItems.filter { !ListRepository.isListLocked(it.listId) },
+            onDismiss = { showCopySearchedItemsDialog = false },
+            onMoveConfirmed = { _, _ -> },
+            onCopyConfirmed = { targetListId, newParentId, copySubtasks ->
+                val count = selectedItemIds.size
+                ListRepository.copyItemsToParent(selectedItemIds, targetListId, newParentId, copySubtasks)
+                selectedItemIds = emptySet()
+                selectedListIds = emptySet()
+                isSelectionMode = false
+                showCopySearchedItemsDialog = false
+                Toast.makeText(context, "$count item(s) copied", Toast.LENGTH_SHORT).show()
             }
         )
     }
@@ -1112,19 +1262,32 @@ fun ListsScreen(
     }
 
     // Batch Delete Confirmation Dialog
+    // Batch Delete Warning Dialog (Lists and/or Searched Items)
     if (showDeleteWarningDialog) {
+        val listCount = selectedListIds.size
+        val itemCount = selectedItemIds.size
+        val deleteTitle = when {
+            listCount > 0 && itemCount > 0 -> "Delete $listCount list(s) & $itemCount item(s)?"
+            itemCount > 0 -> "Delete $itemCount item${if (itemCount > 1) "s" else ""}?"
+            else -> "Delete $listCount list${if (listCount > 1) "s" else ""}?"
+        }
+        val deleteBody = when {
+            listCount > 0 && itemCount > 0 -> "You are deleting $listCount selected list(s) and $itemCount selected item(s) permanently."
+            itemCount > 0 -> "You are deleting $itemCount selected item${if (itemCount > 1) "s" else ""} permanently."
+            else -> "You are deleting $listCount list${if (listCount > 1) "s" else ""} and all their items. Are you sure you want to delete them permanently?"
+        }
         AlertDialog(
             onDismissRequest = { showDeleteWarningDialog = false },
             title = {
                 Text(
-                    text = "Delete ${selectedListIds.size} list${if (selectedListIds.size > 1) "s" else ""}?",
+                    text = deleteTitle,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
             },
             text = {
                 Text(
-                    text = "You are deleting ${selectedListIds.size} list${if (selectedListIds.size > 1) "s" else ""} and all their items. Are you sure you want to delete them permanently?",
+                    text = deleteBody,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
@@ -1132,16 +1295,26 @@ fun ListsScreen(
                 TextButton(
                     onClick = {
                         val lockedCount = selectedListIds.count { ListRepository.isListLocked(it) || ListRepository.hasPin(it) }
-                        val deletableIds = selectedListIds.filter { !ListRepository.isListLocked(it) && !ListRepository.hasPin(it) }.toSet()
-                        if (deletableIds.isNotEmpty()) {
-                            ListRepository.deleteLists(deletableIds)
-                            val msg = "${deletableIds.size} list(s) deleted" + if (lockedCount > 0) " ($lockedCount locked list(s) protected)" else ""
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        val deletableListIds = selectedListIds.filter { !ListRepository.isListLocked(it) && !ListRepository.hasPin(it) }.toSet()
+                        if (deletableListIds.isNotEmpty()) {
+                            ListRepository.deleteLists(deletableListIds)
+                        }
+                        if (selectedItemIds.isNotEmpty()) {
+                            ListRepository.deleteListItems(selectedItemIds)
+                        }
+                        val msgParts = buildList {
+                            if (deletableListIds.isNotEmpty()) add("${deletableListIds.size} list(s)")
+                            if (selectedItemIds.isNotEmpty()) add("${selectedItemIds.size} item(s)")
+                        }
+                        if (msgParts.isNotEmpty()) {
+                            val extra = if (lockedCount > 0) " ($lockedCount locked list(s) protected)" else ""
+                            Toast.makeText(context, "Deleted ${msgParts.joinToString(" & ")}$extra", Toast.LENGTH_SHORT).show()
                         } else if (lockedCount > 0) {
                             Toast.makeText(context, "Locked lists cannot be deleted", Toast.LENGTH_SHORT).show()
                         }
                         isSelectionMode = false
                         selectedListIds = emptySet()
+                        selectedItemIds = emptySet()
                         showDeleteWarningDialog = false
                     }
                 ) {
@@ -1167,32 +1340,49 @@ fun ListsScreen(
         )
     }
 
-    // Batch Complete Confirmation Dialog
+    // Batch Complete Confirmation Dialog (Lists and/or Searched Items)
     if (showCompleteWarningDialog) {
+        val listCount = selectedListIds.size
+        val itemCount = selectedItemIds.size
+        val completeTitle = when {
+            listCount > 0 && itemCount > 0 -> "Complete $listCount list(s) & $itemCount item(s)?"
+            itemCount > 0 -> "Complete $itemCount item${if (itemCount > 1) "s" else ""}?"
+            else -> "Complete $listCount list${if (listCount > 1) "s" else ""}?"
+        }
+        val completeBody = when {
+            listCount > 0 && itemCount > 0 -> "This will mark all selected lists and items as completed."
+            itemCount > 0 -> "This will mark all $itemCount selected item(s) as completed."
+            else -> "This will mark all $listCount selected list(s) and their items as completed."
+        }
         AlertDialog(
             onDismissRequest = { showCompleteWarningDialog = false },
             title = {
                 Text(
-                    text = "Complete ${selectedListIds.size} list${if (selectedListIds.size > 1) "s" else ""}?",
+                    text = completeTitle,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
             },
             text = {
                 Text(
-                    text = "This will mark all ${selectedListIds.size} selected list(s) and their items as completed.",
+                    text = completeBody,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val count = selectedListIds.size
-                        ListRepository.completeLists(selectedListIds)
+                        if (selectedListIds.isNotEmpty()) {
+                            ListRepository.completeLists(selectedListIds)
+                        }
+                        if (selectedItemIds.isNotEmpty()) {
+                            ListRepository.completeListItems(selectedItemIds)
+                        }
                         isSelectionMode = false
                         selectedListIds = emptySet()
+                        selectedItemIds = emptySet()
                         showCompleteWarningDialog = false
-                        Toast.makeText(context, "$count list(s) completed", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "Completed selected items", Toast.LENGTH_SHORT).show()
                     }
                 ) {
                     Text(
@@ -1492,6 +1682,9 @@ private fun ListOverviewCard(
 fun SearchListItemRow(
     item: com.kairo.app.feature.lists.model.ListItem,
     breadcrumbPath: List<String>,
+    isSelectionMode: Boolean = false,
+    isSelected: Boolean = false,
+    onSelectionChange: (Boolean) -> Unit = {},
     onClick: () -> Unit
 ) {
     var isLocallyCompleted by remember(item.isCompleted) { mutableStateOf(item.isCompleted) }
@@ -1499,11 +1692,20 @@ fun SearchListItemRow(
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = KairoSurfaceContainer,
-        border = BorderStroke(1.dp, KairoOutlineVariant.copy(alpha = 0.2f)),
+        border = BorderStroke(
+            width = if (isSelectionMode && isSelected) 1.5.dp else 1.dp,
+            color = if (isSelectionMode && isSelected) KairoPrimary.copy(alpha = 0.55f) else KairoOutlineVariant.copy(alpha = 0.2f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .clickable { onClick() }
+            .clickable {
+                if (isSelectionMode) {
+                    onSelectionChange(!isSelected)
+                } else {
+                    onClick()
+                }
+            }
     ) {
         Row(
             modifier = Modifier
@@ -1516,7 +1718,10 @@ fun SearchListItemRow(
                 onToggleCompleted = {
                     isLocallyCompleted = !isLocallyCompleted
                     ListRepository.toggleItemCompleted(item.id)
-                }
+                },
+                isSelectionMode = isSelectionMode,
+                isSelected = isSelected,
+                onSelectionChange = onSelectionChange
             )
 
             Column(modifier = Modifier.weight(1f)) {
@@ -1542,12 +1747,14 @@ fun SearchListItemRow(
                 }
             }
 
-            com.kairo.app.ui.components.CopyIconButton(
-                textToCopy = item.title,
-                contentDescription = "Copy item title",
-                buttonSize = 28.dp,
-                iconSize = 15.dp
-            )
+            if (!isSelectionMode) {
+                com.kairo.app.ui.components.CopyIconButton(
+                    textToCopy = item.title,
+                    contentDescription = "Copy item title",
+                    buttonSize = 28.dp,
+                    iconSize = 15.dp
+                )
+            }
         }
     }
 }

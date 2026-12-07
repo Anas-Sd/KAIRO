@@ -328,16 +328,26 @@ fun ListDetailScreen(
     // 2. If inside breadcrumbs, pop one level
     // 3. Otherwise, exit to lists overview (onBack)
     BackHandler(enabled = true) {
-        if (isSearchActive) {
-            isSearchActive = false
-            searchQuery = ""
-        } else if (isSelectionMode) {
+        if (isSelectionMode) {
             isSelectionMode = false
             selectedItemIds = emptySet()
+        } else if (isSearchActive) {
+            isSearchActive = false
+            searchQuery = ""
         } else if (breadcrumbStack.isNotEmpty()) {
             breadcrumbStack.removeLast()
         } else {
             onBack()
+        }
+    }
+
+    LaunchedEffect(isSelectionMode, scopedActiveItems, scopedCompletedItems) {
+        if (isSelectionMode) {
+            val visibleIds = (scopedActiveItems + scopedCompletedItems).map { it.id }.toSet()
+            val pruned = selectedItemIds.intersect(visibleIds)
+            if (pruned != selectedItemIds) {
+                selectedItemIds = pruned
+            }
         }
     }
 
@@ -376,50 +386,80 @@ fun ListDetailScreen(
                         .statusBarsPadding()
                 ) {
                     if (isSelectionMode) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(56.dp)
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(56.dp)
+                                    .padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                IconButton(onClick = {
-                                    isSelectionMode = false
-                                    selectedItemIds = emptySet()
-                                }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Close,
-                                        contentDescription = "Cancel selection",
-                                        tint = MaterialTheme.colorScheme.onSurface
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    IconButton(onClick = {
+                                        isSelectionMode = false
+                                        selectedItemIds = emptySet()
+                                    }) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = "Cancel selection",
+                                            tint = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Text(
+                                        text = if (selectedItemIds.isEmpty()) "Select items" else "${selectedItemIds.size} selected",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
-                                Text(
-                                    text = if (selectedItemIds.isEmpty()) "Select items" else "${selectedItemIds.size} selected",
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
+
+                                val visibleItemIds = (scopedActiveItems + scopedCompletedItems).map { it.id }.toSet()
+                                val allVisibleSelected = visibleItemIds.isNotEmpty() && visibleItemIds.all { selectedItemIds.contains(it) }
+                                TextButton(onClick = {
+                                    selectedItemIds = if (allVisibleSelected) {
+                                        emptySet()
+                                    } else {
+                                        visibleItemIds
+                                    }
+                                }) {
+                                    Text(
+                                        text = if (allVisibleSelected) "Deselect All" else "Select All",
+                                        color = KairoPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.sp
+                                    )
+                                }
                             }
 
-                            val visibleItemIds = (scopedActiveItems + scopedCompletedItems).map { it.id }.toSet()
-                            TextButton(onClick = {
-                                selectedItemIds = if (selectedItemIds.size == visibleItemIds.size) {
-                                    emptySet()
-                                } else {
-                                    visibleItemIds
+                            if (searchQuery.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Search: \"$searchQuery\"",
+                                        fontSize = 12.sp,
+                                        color = KairoPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            searchQuery = ""
+                                            isSearchActive = false
+                                        }
+                                    ) {
+                                        Text("Clear Search", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
-                            }) {
-                                Text(
-                                    text = if (selectedItemIds.size == visibleItemIds.size && visibleItemIds.isNotEmpty()) "Deselect All" else "Select All",
-                                    color = KairoPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp
-                                )
                             }
                         }
                     } else {
