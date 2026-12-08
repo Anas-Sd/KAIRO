@@ -33,3 +33,33 @@ data class ManageBucket(
     val orderedItemIds: List<String> = emptyList(),
     val createdAt: Long = System.currentTimeMillis()
 )
+
+enum class ManageTaskSection(val label: String) {
+    TODAY("Today"),
+    TOMORROW("Tomorrow"),
+    UPCOMING("Upcoming")
+}
+
+data class ManageStagedTask(
+    val id: String = UUID.randomUUID().toString(),
+    val parentId: String? = null,
+    val title: String,
+    val notes: String? = null,
+    val priority: String = "LOW",
+    val dueDate: String = "Today",
+    val dueDateMillis: Long? = null,
+    val dueTime: String? = null,
+    val section: ManageTaskSection = ManageTaskSection.TODAY,
+    val isCompleted: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+data class ManageTaskMove(
+    val taskId: String,
+    val targetSection: ManageTaskSection,
+    val dueDate: String,
+    val dueDateMillis: Long? = null,
+    val dueTime: String? = null,
+    val updatedAt: Long = System.currentTimeMillis()
+)
