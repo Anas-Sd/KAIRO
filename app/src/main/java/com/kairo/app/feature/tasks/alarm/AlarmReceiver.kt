@@ -73,148 +73,150 @@ open class AlarmReceiver : BroadcastReceiver() {
             }
         }
 
-        val taskId = intent.getStringExtra(EXTRA_TASK_ID).orEmpty()
-
-        // 0. Active Validation Guard: Never ring for completed, deleted, or future-rescheduled tasks
-        if (taskId.isNotBlank()) {
-            val isUnlocked = DirectBootAlarmStore.isUserUnlocked(context)
-            if (isUnlocked) {
-                val task = TaskRepository.getTaskById(taskId)
-                    ?: runCatching { LocalTaskDatabase.getInstance(context).getTaskById(taskId) }.getOrNull()
-
-                if (task == null) {
-                    Log.i(TAG, "Task '$taskId' no longer exists in database. Aborting alarm.")
-                    AlarmScheduler.cancelAlarm(context, taskId)
-                    return
-                }
-
-                if (task.isCompleted) {
-                    Log.i(TAG, "Task '$taskId' ('${task.title}') is already completed. Aborting alarm.")
-                    AlarmScheduler.cancelAlarm(context, taskId)
-                    return
-                }
-
-                val currentTrigger = AlarmScheduler.calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis)
-                if (currentTrigger != null && currentTrigger > System.currentTimeMillis() + 60000L) {
-                    Log.i(TAG, "Task '$taskId' ('${task.title}') was rescheduled to the future ($currentTrigger). Skipping obsolete alarm.")
-                    AlarmScheduler.cancelAlarm(context, taskId)
-                    AlarmScheduler.scheduleAlarm(context, task, currentTrigger)
-                    return
-                }
-            } else {
-                // Direct Boot mode: User has not unlocked the phone yet. Validate against DirectBootAlarmStore
-                val directBootItem = DirectBootAlarmStore.getAlarm(context, taskId)
-                Log.i(TAG, "Alarm triggered in Direct Boot mode for task '$taskId' (found in DE store: ${directBootItem != null})")
-            }
-        }
-
-        val title = intent.getStringExtra(EXTRA_TASK_TITLE).orEmpty().ifBlank { "Task Reminder" }
-        val notes = intent.getStringExtra(EXTRA_TASK_NOTES)
-        val priority = intent.getStringExtra(EXTRA_TASK_PRIORITY).orEmpty()
-        val dueDate = intent.getStringExtra(EXTRA_TASK_DUE_DATE).orEmpty()
-        val dueTime = intent.getStringExtra(EXTRA_TASK_DUE_TIME).orEmpty()
-        val location = intent.getStringExtra(EXTRA_TASK_LOCATION)
-        val attachment = intent.getStringExtra(EXTRA_TASK_ATTACHMENT)
-        val alarmToneUri = intent.getStringExtra(EXTRA_ALARM_URI)
-
-        // 0. Acquire reliable WakeLock to turn on the screen immediately even if device is sleeping or locked
-        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        @Suppress("DEPRECATION")
-        val wakeLock = pm?.newWakeLock(
-            PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-            PowerManager.ACQUIRE_CAUSES_WAKEUP or
-            PowerManager.ON_AFTER_RELEASE,
-            "kairo:AlarmWakeLock"
-        )
         try {
-            wakeLock?.acquire(30000L) // 30 seconds screen wake lock
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to acquire wake lock: ${e.message}")
-        }
+            val taskId = intent.getStringExtra(EXTRA_TASK_ID).orEmpty()
 
-        // 1. Start foreground ringing audio service
-        val serviceIntent = Intent(context, AlarmRingingService::class.java).apply {
-            action = AlarmRingingService.ACTION_START_RINGING
-            if (!alarmToneUri.isNullOrBlank() && alarmToneUri != "NONE") {
-                data = Uri.parse(alarmToneUri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            // 0. Active Validation Guard: Never ring for completed, deleted, or future-rescheduled tasks
+            if (taskId.isNotBlank()) {
+                val isUnlocked = DirectBootAlarmStore.isUserUnlocked(context)
+                if (isUnlocked) {
+                    val task = TaskRepository.getTaskById(taskId)
+                        ?: runCatching { LocalTaskDatabase.getInstance(context).getTaskById(taskId) }.getOrNull()
+
+                    if (task == null) {
+                        Log.i(TAG, "Task '$taskId' no longer exists in database. Aborting alarm.")
+                        AlarmScheduler.cancelAlarm(context, taskId)
+                        return
+                    }
+
+                    if (task.isCompleted) {
+                        Log.i(TAG, "Task '$taskId' ('${task.title}') is already completed. Aborting alarm.")
+                        AlarmScheduler.cancelAlarm(context, taskId)
+                        return
+                    }
+
+                    val currentTrigger = AlarmScheduler.calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis)
+                    if (currentTrigger != null && currentTrigger > System.currentTimeMillis() + 60000L) {
+                        Log.i(TAG, "Task '$taskId' ('${task.title}') was rescheduled to the future ($currentTrigger). Skipping obsolete alarm.")
+                        AlarmScheduler.cancelAlarm(context, taskId)
+                        AlarmScheduler.scheduleAlarm(context, task, currentTrigger)
+                        return
+                    }
+                } else {
+                    // Direct Boot mode: User has not unlocked the phone yet. Validate against DirectBootAlarmStore
+                    val directBootItem = DirectBootAlarmStore.getAlarm(context, taskId)
+                    Log.i(TAG, "Alarm triggered in Direct Boot mode for task '$taskId' (found in DE store: ${directBootItem != null})")
+                }
             }
-            putExtra(AlarmRingingService.EXTRA_TASK_ID, taskId)
-            putExtra(AlarmRingingService.EXTRA_TASK_TITLE, title)
-            putExtra(AlarmRingingService.EXTRA_TASK_NOTES, notes)
-            putExtra(AlarmRingingService.EXTRA_TASK_PRIORITY, priority)
-            putExtra(AlarmRingingService.EXTRA_TASK_DUE_DATE, dueDate)
-            putExtra(AlarmRingingService.EXTRA_TASK_DUE_TIME, dueTime)
-            putExtra(AlarmRingingService.EXTRA_TASK_LOCATION, location)
-            putExtra(AlarmRingingService.EXTRA_TASK_ATTACHMENT, attachment)
-            putExtra(AlarmRingingService.EXTRA_ALARM_URI, alarmToneUri)
-        }
-        ContextCompat.startForegroundService(context, serviceIntent)
 
-        if (taskId.isNotBlank() && DirectBootAlarmStore.isUserUnlocked(context)) {
-            try {
-                LocalTaskDatabase.getInstance(context).insertAlarmLog(taskId, "RING", "Alarm triggered and ringing")
-            } catch (e: Exception) {
-                Log.w(TAG, "Failed to log RING event: ${e.message}")
-            }
-        }
+            val title = intent.getStringExtra(EXTRA_TASK_TITLE).orEmpty().ifBlank { "Task Reminder" }
+            val notes = intent.getStringExtra(EXTRA_TASK_NOTES)
+            val priority = intent.getStringExtra(EXTRA_TASK_PRIORITY).orEmpty()
+            val dueDate = intent.getStringExtra(EXTRA_TASK_DUE_DATE).orEmpty()
+            val dueTime = intent.getStringExtra(EXTRA_TASK_DUE_TIME).orEmpty()
+            val location = intent.getStringExtra(EXTRA_TASK_LOCATION)
+            val attachment = intent.getStringExtra(EXTRA_TASK_ATTACHMENT)
+            val alarmToneUri = intent.getStringExtra(EXTRA_ALARM_URI)
 
-        // 2. Always launch full-screen AlarmActivity directly over any screen/lockscreen
-        val activityIntent = Intent(context, AlarmActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-            putExtra(EXTRA_TASK_ID, taskId)
-            putExtra(EXTRA_TASK_TITLE, title)
-            putExtra(EXTRA_TASK_NOTES, notes)
-            putExtra(EXTRA_TASK_PRIORITY, priority)
-            putExtra(EXTRA_TASK_DUE_DATE, dueDate)
-            putExtra(EXTRA_TASK_DUE_TIME, dueTime)
-            putExtra(EXTRA_TASK_LOCATION, location)
-            putExtra(EXTRA_TASK_ATTACHMENT, attachment)
-            putExtra(EXTRA_ALARM_URI, alarmToneUri)
-        }
-
-        val options = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ActivityOptions.makeBasic().apply {
-                pendingIntentBackgroundActivityStartMode = ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-            }.toBundle()
-        } else {
-            null
-        }
-
-        try {
-            if (options != null) {
-                context.startActivity(activityIntent, options)
-            } else {
-                context.startActivity(activityIntent)
-            }
-            Log.i(TAG, "Direct full-screen AlarmActivity started from receiver successfully")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed direct startActivity from receiver: ${e.message}")
-        }
-
-        // Secondary dispatch via PendingIntent for Android 14+ background launch guarantees
-        try {
-            val pending = PendingIntent.getActivity(
-                context,
-                taskId.hashCode(),
-                activityIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                options
+            // 0. Acquire reliable WakeLock to turn on the screen immediately even if device is sleeping or locked
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            @Suppress("DEPRECATION")
+            val wakeLock = pm?.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                PowerManager.ON_AFTER_RELEASE,
+                "kairo:AlarmWakeLock"
             )
-            if (options != null) {
-                pending.send(context, 0, null, null, null, null, options)
-            } else {
-                pending.send()
+            try {
+                wakeLock?.acquire(30000L) // 30 seconds screen wake lock
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to acquire wake lock: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.d(TAG, "PendingIntent send fallback attempted: ${e.message}")
-        }
 
-        try { triggerWakeLock?.release() } catch (_: Exception) {}
-        try { pendingResult.finish() } catch (_: Exception) {}
+            // 1. Start foreground ringing audio service
+            val serviceIntent = Intent(context, AlarmRingingService::class.java).apply {
+                action = AlarmRingingService.ACTION_START_RINGING
+                if (!alarmToneUri.isNullOrBlank() && alarmToneUri != "NONE") {
+                    data = Uri.parse(alarmToneUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                putExtra(AlarmRingingService.EXTRA_TASK_ID, taskId)
+                putExtra(AlarmRingingService.EXTRA_TASK_TITLE, title)
+                putExtra(AlarmRingingService.EXTRA_TASK_NOTES, notes)
+                putExtra(AlarmRingingService.EXTRA_TASK_PRIORITY, priority)
+                putExtra(AlarmRingingService.EXTRA_TASK_DUE_DATE, dueDate)
+                putExtra(AlarmRingingService.EXTRA_TASK_DUE_TIME, dueTime)
+                putExtra(AlarmRingingService.EXTRA_TASK_LOCATION, location)
+                putExtra(AlarmRingingService.EXTRA_TASK_ATTACHMENT, attachment)
+                putExtra(AlarmRingingService.EXTRA_ALARM_URI, alarmToneUri)
+            }
+            ContextCompat.startForegroundService(context, serviceIntent)
+
+            if (taskId.isNotBlank() && DirectBootAlarmStore.isUserUnlocked(context)) {
+                try {
+                    LocalTaskDatabase.getInstance(context).insertAlarmLog(taskId, "RING", "Alarm triggered and ringing")
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to log RING event: ${e.message}")
+                }
+            }
+
+            // 2. Always launch full-screen AlarmActivity directly over any screen/lockscreen
+            val activityIntent = Intent(context, AlarmActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                putExtra(EXTRA_TASK_ID, taskId)
+                putExtra(EXTRA_TASK_TITLE, title)
+                putExtra(EXTRA_TASK_NOTES, notes)
+                putExtra(EXTRA_TASK_PRIORITY, priority)
+                putExtra(EXTRA_TASK_DUE_DATE, dueDate)
+                putExtra(EXTRA_TASK_DUE_TIME, dueTime)
+                putExtra(EXTRA_TASK_LOCATION, location)
+                putExtra(EXTRA_TASK_ATTACHMENT, attachment)
+                putExtra(EXTRA_ALARM_URI, alarmToneUri)
+            }
+
+            val options = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ActivityOptions.makeBasic().apply {
+                    pendingIntentBackgroundActivityStartMode = ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                }.toBundle()
+            } else {
+                null
+            }
+
+            try {
+                if (options != null) {
+                    context.startActivity(activityIntent, options)
+                } else {
+                    context.startActivity(activityIntent)
+                }
+                Log.i(TAG, "Direct full-screen AlarmActivity started from receiver successfully")
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed direct startActivity from receiver: ${e.message}")
+            }
+
+            // Secondary dispatch via PendingIntent for Android 14+ background launch guarantees
+            try {
+                val pending = PendingIntent.getActivity(
+                    context,
+                    taskId.hashCode(),
+                    activityIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    options
+                )
+                if (options != null) {
+                    pending.send(context, 0, null, null, null, null, options)
+                } else {
+                    pending.send()
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "PendingIntent send fallback attempted: ${e.message}")
+            }
+        } finally {
+            runCatching { triggerWakeLock?.release() }
+            runCatching { pendingResult.finish() }
+        }
     }
 
     private fun handleCompleteAlarm(context: Context, taskId: String) {

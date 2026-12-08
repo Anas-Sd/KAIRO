@@ -80,6 +80,7 @@ object TaskRepository {
         processOverdueRecurringTasks()
         TaskLocationFacade.syncGeofencesWithActiveTasks(KairoApplication.instance)
         com.kairo.app.feature.tasks.alarm.DirectBootAlarmStore.syncFromTasks(KairoApplication.instance, _tasks.value)
+        AlarmScheduler.reconcileActiveAlarms(KairoApplication.instance, _tasks.value)
     }
 
     fun clearTasksLocally() {
@@ -620,6 +621,9 @@ object TaskRepository {
             }
         }
         SyncManager.triggerSync()
+        if (!task.isCompleted) {
+            AlarmScheduler.scheduleAlarm(KairoApplication.instance, task)
+        }
         val hasLocation = task.latitude != null && task.longitude != null
         TaskLocationFacade.syncGeofencesWithActiveTasks(
             KairoApplication.instance,

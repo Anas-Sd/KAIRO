@@ -759,18 +759,30 @@ fun TaskDetailsBottomSheet(
                             )
                         }
                         Column {
-                            Text(
-                                text = "Not ringed yet",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
+                            val nowMs = System.currentTimeMillis()
+                            val scheduledTrigger = com.kairo.app.alarm.AlarmScheduler.calculateTriggerMillis(
+                                task.dueDate, task.dueTime, task.dueDateMillis
                             )
                             val targetMillis = com.kairo.app.ui.utils.DateUtils.getTaskAlarmTargetMillis(task)
                             val countdown = targetMillis?.let { com.kairo.app.ui.utils.DateUtils.formatRemainingTime(it) }
-                            val subtext = if (countdown != null) {
-                                "Alarm is scheduled to ring in $countdown"
-                            } else {
-                                "Alarm scheduled."
+                            val isActuallyArmed = com.kairo.app.alarm.AlarmScheduler.isAlarmScheduled(context, task.id)
+                            val hasExactAlarmPerm = com.kairo.app.feature.tasks.alarm.FullScreenAlarmPermissionManager.hasExactAlarmPermission(context)
+                            val batteryIgnored = com.kairo.app.feature.tasks.alarm.FullScreenAlarmPermissionManager.isIgnoringBatteryOptimizations(context)
+                            val elapsedWithoutRinging = targetMillis == null && scheduledTrigger != null && scheduledTrigger <= nowMs
+
+                            Text(
+                                text = if (elapsedWithoutRinging) "Missed / Did not ring" else "Not ringed yet",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (elapsedWithoutRinging) Color(0xFFFFB77D) else Color.White
+                            )
+                            val subtext = when {
+                                countdown != null && isActuallyArmed -> "Alarm is scheduled to ring in $countdown"
+                                countdown != null -> "Alarm will trigger in $countdown (re-arming...)"
+                                elapsedWithoutRinging && !hasExactAlarmPerm -> "Scheduled time passed — Exact Alarm permission is turned off."
+                                elapsedWithoutRinging && !batteryIgnored -> "Scheduled time passed — check Battery Optimization & Background Auto-start in Settings."
+                                elapsedWithoutRinging -> "Scheduled time has already passed without ringing."
+                                else -> "No alarm scheduled."
                             }
                             Text(
                                 text = subtext,

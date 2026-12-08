@@ -83,8 +83,9 @@ class MainActivity : ComponentActivity() {
                     val session by AuthFeatureFacade.sessionState.collectAsState()
                     val hasOverlay = FullScreenAlarmPermissionManager.hasOverlayPermission(this@MainActivity)
                     val hasFullScreenIntent = FullScreenAlarmPermissionManager.hasFullScreenIntentPermission(this@MainActivity)
+                    val hasExactAlarm = FullScreenAlarmPermissionManager.hasExactAlarmPermission(this@MainActivity)
                     var showOverlayPrompt by remember {
-                        mutableStateOf(!hasOverlay || !hasFullScreenIntent)
+                        mutableStateOf(!hasOverlay || !hasFullScreenIntent || !hasExactAlarm)
                     }
 
                     if (session == null) {
@@ -121,7 +122,9 @@ class MainActivity : ComponentActivity() {
                             Button(
                                 onClick = {
                                     showOverlayPrompt = false
-                                    if (!hasFullScreenIntent) {
+                                    if (!hasExactAlarm) {
+                                        FullScreenAlarmPermissionManager.openExactAlarmSettings(this@MainActivity)
+                                    } else if (!hasFullScreenIntent) {
                                         FullScreenAlarmPermissionManager.openFullScreenIntentSettings(this@MainActivity)
                                     } else {
                                         FullScreenAlarmPermissionManager.openOverlaySettings(this@MainActivity)

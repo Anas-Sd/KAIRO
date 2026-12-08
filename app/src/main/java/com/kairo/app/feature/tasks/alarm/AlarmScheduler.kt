@@ -13,10 +13,58 @@ import com.kairo.app.data.repository.TaskRepository
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 internal object AlarmScheduler {
 
     private const val TAG = "AlarmScheduler"
+    private val armedTriggerCache = ConcurrentHashMap<String, Long>()
+
+    fun isAlarmScheduled(context: Context, taskId: String): Boolean {
+        val intent = Intent(context, AlarmReceiver::class.java).apply {
+            action = AlarmReceiver.ACTION_TRIGGER_ALARM
+            data = Uri.parse("kairo://task/$taskId")
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            taskId.hashCode(),
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) != null
+    }
+
+    fun reconcileActiveAlarms(context: Context, tasks: List<Task>) {
+        val now = System.currentTimeMillis()
+        var armedCount = 0
+        for (task in tasks) {
+            if (task.isCompleted) continue
+            var triggerTime: Long? = if (task.snoozeUntilMillis != null && task.snoozeUntilMillis > now) {
+                task.snoozeUntilMillis
+            } else {
+                calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis)
+            }
+
+            if ((triggerTime == null || triggerTime <= now - 60_000L) &&
+                !task.repeatType.isNullOrBlank() &&
+                !task.repeatType.equals("NONE", ignoreCase = true)
+            ) {
+                triggerTime = calculateNextFutureTriggerMillis(
+                    task.dueTime, task.repeatType, task.repeatDays, task.repeatDates, now
+                )
+            }
+
+            if (triggerTime != null && triggerTime > now - 60_000L) {
+                val cached = armedTriggerCache[task.id]
+                if (cached != triggerTime || !isAlarmScheduled(context, task.id)) {
+                    scheduleAlarm(context, task, triggerTime)
+                    armedCount++
+                }
+            }
+        }
+        if (armedCount > 0) {
+            Log.i(TAG, "Reconciled and armed $armedCount pending task alarm(s).")
+        }
+    }
 
     fun parseTimeHourMinute(dueTime: String?): Pair<Int, Int> {
         var targetHour = 9
@@ -313,6 +361,7 @@ internal object AlarmScheduler {
                 Log.i(TAG, "Successfully scheduled alarm clock for '${task.title}' at $triggerTime")
             }
             // Save to Device-Protected storage for Direct Boot survival across reboots/scheduled power-on
+            armedTriggerCache[task.id] = triggerTime
             DirectBootAlarmStore.saveAlarm(context, task, triggerTime)
         } catch (e: SecurityException) {
             Log.w(TAG, "SecurityException on setAlarmClock, falling back to setAndAllowWhileIdle", e)
@@ -328,6 +377,7 @@ internal object AlarmScheduler {
     }
 
     fun cancelAlarm(context: Context, taskId: String) {
+        armedTriggerCache.remove(taskId)
         DirectBootAlarmStore.removeAlarm(context, taskId)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val requestCode = taskId.hashCode()

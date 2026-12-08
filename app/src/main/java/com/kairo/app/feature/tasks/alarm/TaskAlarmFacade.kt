@@ -26,6 +26,14 @@ object TaskAlarmFacade {
         AlarmScheduler.cancelAlarm(context, taskId)
     }
 
+    fun isAlarmScheduled(context: Context, taskId: String): Boolean {
+        return AlarmScheduler.isAlarmScheduled(context, taskId)
+    }
+
+    fun reconcileActiveAlarms(context: Context, tasks: List<Task>) {
+        AlarmScheduler.reconcileActiveAlarms(context, tasks)
+    }
+
     /**
      * Calculate trigger timestamp in epoch milliseconds from human-readable due date/time strings.
      */

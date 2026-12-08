@@ -18,4 +18,10 @@ object AlarmScheduler {
 
     fun cancelAlarm(context: Context, taskId: String) =
         TaskAlarmFacade.cancelAlarm(context, taskId)
+
+    fun isAlarmScheduled(context: Context, taskId: String): Boolean =
+        TaskAlarmFacade.isAlarmScheduled(context, taskId)
+
+    fun reconcileActiveAlarms(context: Context, tasks: List<Task>) =
+        TaskAlarmFacade.reconcileActiveAlarms(context, tasks)
 }
