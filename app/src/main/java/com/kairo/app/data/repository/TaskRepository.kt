@@ -926,10 +926,14 @@ object TaskRepository {
         }
         val todayStartMillis = todayCal.timeInMillis
 
-        // 1. Find and remove any completed snapshots for this recurring task
+        // 1. Find and remove only today's completed snapshot so historical recurrence records remain intact
         val snapshotPrefix = "snapshot_${target.id}_"
-        val snapshotsToRemove = allTasks.filter { it.id.startsWith(snapshotPrefix) }
-        val toDeleteIds = snapshotsToRemove.map { it.id }
+        val snapshotsToRemove = allTasks.filter { s ->
+            if (!s.id.startsWith(snapshotPrefix)) return@filter false
+            val dMs = s.dueDateMillis ?: com.kairo.app.ui.utils.DateUtils.parseDueDateMillis(s.dueDate, s.createdAt)
+            dMs >= todayStartMillis
+        }
+        val toDeleteIds = snapshotsToRemove.map { it.id }.toSet()
 
         // 2. Rewind target task back to Today
         val rewoundTarget = target.copy(
@@ -950,7 +954,7 @@ object TaskRepository {
 
         val userCode = AuthManager.getUserCode() ?: ""
         if (toDeleteIds.isNotEmpty()) {
-            localDb.deleteTasksBatch(toDeleteIds)
+            localDb.deleteTasksBatch(toDeleteIds.toList())
             for (id in toDeleteIds) {
                 localDb.enqueueSyncAction(id, "DELETE", "", userCode)
             }
@@ -977,92 +981,133 @@ object TaskRepository {
     }
 
     /**
-     * Automatically inspects uncompleted recurring tasks that are overdue from past days.
-     * Records a "MISSED" snapshot in history for past occurrences and rolls the active master
-     * task over to Today, re-arming its alarm so it always rings on schedule.
+     * Automatically inspects active recurring tasks that are overdue or have missing historical snapshot gaps.
+     * Records deterministic "MISSED" snapshots for every missed scheduled day strictly before todayStart
+     * (including intermediate skipped days) and rolls overdue master tasks to Today (if scheduled today),
+     * re-arming alarms so reminders ring on schedule.
      */
     fun processOverdueRecurringTasks(): Int {
         val now = System.currentTimeMillis()
         val allTasks = _tasks.value
-        val todayStart = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
 
-        val overdueRecurring = allTasks.filter { task ->
-            if (task.isCompleted || task.id.startsWith("snapshot_") ||
-                task.repeatType.isNullOrBlank() || task.repeatType.equals("NONE", ignoreCase = true)) {
-                return@filter false
-            }
-            val dueMillis = task.dueDateMillis ?: com.kairo.app.ui.utils.DateUtils.parseDueDateMillis(task.dueDate)
-            // Only process if the master's stored due date is strictly BEFORE today (past calendar day).
-            // We deliberately do NOT trigger on same-day tasks whose alarm time just passed —
-            // those are still "today" and should not be snapshotted as missed until the day ends.
-            dueMillis < todayStart
+        fun startOfDayMillis(ms: Long): Long {
+            return Calendar.getInstance().apply {
+                timeInMillis = ms
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
         }
 
-        if (overdueRecurring.isEmpty()) return 0
+        val todayStart = startOfDayMillis(now)
+        val minAllowedDayStart = Calendar.getInstance().apply {
+            timeInMillis = todayStart
+            add(Calendar.DAY_OF_YEAR, -365)
+        }.timeInMillis
+
+        val activeRecurring = allTasks.filter { task ->
+            !task.isCompleted &&
+                !task.id.startsWith("snapshot_") &&
+                !task.repeatType.isNullOrBlank() &&
+                !task.repeatType.equals("NONE", ignoreCase = true)
+        }
+
+        if (activeRecurring.isEmpty()) return 0
 
         val newSnapshots = mutableListOf<Task>()
         val updatedMasters = mutableListOf<Task>()
         val userCode = AuthManager.getUserCode() ?: ""
 
-        for (target in overdueRecurring) {
-            val pastMillis = target.dueDateMillis ?: com.kairo.app.ui.utils.DateUtils.parseDueDateMillis(target.dueDate)
-            val dueCal = Calendar.getInstance().apply { timeInMillis = pastMillis }
-            val isDayMatching = com.kairo.app.feature.tasks.alarm.AlarmScheduler.isCalendarDayMatchingRecurrence(
-                dueCal, target.repeatType, target.repeatDays, target.repeatDates
-            )
-            val pastTrigger = com.kairo.app.feature.tasks.alarm.AlarmScheduler.calculateTriggerMillis(target.dueDate, target.dueTime, target.dueDateMillis)
-            val snapshotId = "snapshot_${target.id}_$pastMillis"
+        for (target in activeRecurring) {
+            val prefix = "snapshot_${target.id}_"
+            val existingSnaps = allTasks.filter { it.id.startsWith(prefix) }
+            val existingDays = HashSet<Long>()
+            var earliestSnapDay: Long? = null
+            var doneToday = false
 
-            // 1. Snapshot as MISSED only if it was a scheduled occurrence day that is STRICTLY in a past calendar day.
-            // We never snapshot same-day tasks — a task at 23:50 that hasn't rung yet today is not missed.
-            if (isDayMatching && pastMillis < todayStart) {
-                if (allTasks.none { it.id == snapshotId } && newSnapshots.none { it.id == snapshotId }) {
-                    val missedSnapshot = target.copy(
-                        id = snapshotId,
-                        isCompleted = false,
-                        completedAt = null,
-                        dueDate = if (target.dueDate.equals("SNOOZED", ignoreCase = true)) {
-                            com.kairo.app.ui.utils.DateUtils.formatDisplayDate(null, pastMillis)
-                        } else target.dueDate,
-                        section = TaskSection.COMPLETED,
-                        repeatType = null,
-                        notes = if (target.notes.isNullOrBlank()) "[MISSED]" else "[MISSED] ${target.notes}",
-                        updatedAt = now
-                    )
-                    newSnapshots.add(missedSnapshot)
+            for (s in existingSnaps) {
+                val sDay = startOfDayMillis(
+                    s.dueDateMillis ?: com.kairo.app.ui.utils.DateUtils.parseDueDateMillis(s.dueDate, s.createdAt)
+                )
+                existingDays.add(sDay)
+                if (earliestSnapDay == null || sDay < earliestSnapDay) {
+                    earliestSnapDay = sDay
+                }
+                if (s.isCompleted && sDay == todayStart) {
+                    doneToday = true
                 }
             }
 
-            // 2. Advance active target task to its NEXT recurring occurrence (NOT today!)
-            val nextOccurrence = com.kairo.app.ui.utils.DateUtils.calculateNextRepeatDueDate(
-                currentDueDateMillis = target.dueDateMillis,
-                currentDueDateStr = target.dueDate,
-                repeatType = target.repeatType,
-                repeatDays = target.repeatDays,
-                repeatDates = target.repeatDates,
-                dueTime = target.dueTime
-            )
+            val masterRawMillis = target.dueDateMillis ?: com.kairo.app.ui.utils.DateUtils.parseDueDateMillis(target.dueDate)
+            val masterDayStart = startOfDayMillis(masterRawMillis)
 
-            if (nextOccurrence != null) {
-                val (nextDueDateStr, nextDueDateMillis) = nextOccurrence
-                val nextSection = determineOpenSection(nextDueDateStr, nextDueDateMillis, target.dueTime)
-                val rolledOver = target.copy(
-                    dueDate = nextDueDateStr,
-                    dueDateMillis = nextDueDateMillis,
-                    section = nextSection,
-                    snoozeUntilMillis = null,
-                    isCompleted = false,
-                    completedAt = null,
-                    updatedAt = now
+            val rawScanStart = if (earliestSnapDay != null) minOf(earliestSnapDay, masterDayStart) else masterDayStart
+            val scanStart = maxOf(rawScanStart, minAllowedDayStart)
+            val scanEndExclusive = if (masterDayStart < todayStart) todayStart else minOf(masterDayStart, todayStart)
+
+            if (scanStart < scanEndExclusive) {
+                val cursor = Calendar.getInstance().apply { timeInMillis = scanStart }
+                var safety = 0
+                while (cursor.timeInMillis < scanEndExclusive && safety < 366) {
+                    val dayStart = startOfDayMillis(cursor.timeInMillis)
+                    if (dayStart < scanEndExclusive &&
+                        com.kairo.app.feature.tasks.alarm.AlarmScheduler.isCalendarDayMatchingRecurrence(
+                            cursor, target.repeatType, target.repeatDays, target.repeatDates
+                        ) &&
+                        !existingDays.contains(dayStart)
+                    ) {
+                        val snapshotId = "snapshot_${target.id}_$dayStart"
+                        if (allTasks.none { it.id == snapshotId } && newSnapshots.none { it.id == snapshotId }) {
+                            val missedSnapshot = target.copy(
+                                id = snapshotId,
+                                isCompleted = false,
+                                completedAt = null,
+                                dueDate = com.kairo.app.ui.utils.DateUtils.formatDisplayDate(null, dayStart),
+                                dueDateMillis = dayStart,
+                                section = TaskSection.COMPLETED,
+                                repeatType = null,
+                                notes = if (target.notes.isNullOrBlank()) "[MISSED]" else "[MISSED] ${target.notes}",
+                                updatedAt = now
+                            )
+                            newSnapshots.add(missedSnapshot)
+                            existingDays.add(dayStart)
+                        }
+                    }
+                    cursor.add(Calendar.DAY_OF_YEAR, 1)
+                    safety++
+                }
+            }
+
+            // Advance overdue master task to the first matching occurrence >= todayStart (lands on TODAY, never skips Today!)
+            if (masterDayStart < todayStart) {
+                val rollover = com.kairo.app.ui.utils.DateUtils.calculateRolloverDueDate(
+                    repeatType = target.repeatType,
+                    repeatDays = target.repeatDays,
+                    repeatDates = target.repeatDates,
+                    dueTime = target.dueTime,
+                    skipToday = doneToday,
+                    now = now
                 )
-                updatedMasters.add(rolledOver)
+
+                if (rollover != null) {
+                    val (nextDueDateStr, nextDueDateMillis) = rollover
+                    val nextSection = determineOpenSection(nextDueDateStr, nextDueDateMillis, target.dueTime)
+                    val rolledOver = target.copy(
+                        dueDate = nextDueDateStr,
+                        dueDateMillis = nextDueDateMillis,
+                        section = nextSection,
+                        snoozeUntilMillis = null,
+                        isCompleted = false,
+                        completedAt = null,
+                        updatedAt = now
+                    )
+                    updatedMasters.add(rolledOver)
+                }
             }
         }
+
+        if (newSnapshots.isEmpty() && updatedMasters.isEmpty()) return 0
 
         val masterMap = updatedMasters.associateBy { it.id }
         val updatedList = allTasks.map { task ->
@@ -1086,8 +1131,8 @@ object TaskRepository {
             AlarmScheduler.scheduleAlarm(KairoApplication.instance, m)
         }
 
-        Log.i("TaskRepository", "Processed ${overdueRecurring.size} overdue recurring tasks. Created ${newSnapshots.size} missed snapshots and rolled masters to Today.")
-        return overdueRecurring.size
+        Log.i("TaskRepository", "Processed recurring tasks. Created ${newSnapshots.size} missed snapshots and rolled ${updatedMasters.size} master(s) forward.")
+        return updatedMasters.size + newSnapshots.size
     }
 
     fun getTaskById(taskId: String): Task? {

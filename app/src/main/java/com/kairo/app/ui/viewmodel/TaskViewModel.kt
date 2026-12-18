@@ -206,12 +206,18 @@ class TaskViewModel(
 
         if (task.dueDate.contains("Today", ignoreCase = true)) return true
 
-        // For recurring tasks, check whether the NEXT future occurrence is today
+        // For recurring tasks: respect stored date when >= todayStart so Today stays in TODAY until midnight
         if (!task.repeatType.isNullOrBlank() && !task.repeatType.equals("NONE", ignoreCase = true)) {
-            val nextFuture = AlarmScheduler.calculateNextFutureTriggerMillis(
-                task.dueTime, task.repeatType, task.repeatDays, task.repeatDates, now
-            ) ?: return false
-            return nextFuture in todayStart until todayEnd
+            if (task.dueDate.isNotBlank() || task.dueDateMillis != null) {
+                val taskDue = getEffectiveDueDateMillis(task)
+                if (taskDue >= todayStart) {
+                    return taskDue in todayStart until todayEnd
+                }
+            }
+            val todayCal = Calendar.getInstance().apply { timeInMillis = now }
+            return AlarmScheduler.isCalendarDayMatchingRecurrence(
+                todayCal, task.repeatType, task.repeatDays, task.repeatDates
+            )
         }
 
         if (task.dueDate.isNotBlank() || task.dueDateMillis != null) {
@@ -246,8 +252,20 @@ class TaskViewModel(
         }
         val tomorrowEnd = dayAfterCal.timeInMillis
 
-        // For recurring tasks, check whether the NEXT future occurrence is tomorrow
+        // For recurring tasks: respect stored date when >= todayStart; otherwise inspect next future occurrence
         if (!task.repeatType.isNullOrBlank() && !task.repeatType.equals("NONE", ignoreCase = true)) {
+            val todayStart = Calendar.getInstance().apply {
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+            if (task.dueDate.isNotBlank() || task.dueDateMillis != null) {
+                val taskDue = getEffectiveDueDateMillis(task)
+                if (taskDue >= todayStart) {
+                    return taskDue in tomorrowStart until tomorrowEnd
+                }
+            }
             val nextFuture = AlarmScheduler.calculateNextFutureTriggerMillis(
                 task.dueTime, task.repeatType, task.repeatDays, task.repeatDates, now
             ) ?: return false

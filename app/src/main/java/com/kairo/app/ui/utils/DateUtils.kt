@@ -166,6 +166,49 @@ object DateUtils {
     }
 
     /**
+     * Calculates the rollover due date when advancing an overdue recurring master task.
+     * Lands on Today if Today matches the recurrence pattern (unless skipToday is true),
+     * even if Today's dueTime has already passed, so Today's task stays in TODAY until midnight.
+     */
+    fun calculateRolloverDueDate(
+        repeatType: String?,
+        repeatDays: String?,
+        repeatDates: String?,
+        dueTime: String? = null,
+        skipToday: Boolean = false,
+        now: Long = System.currentTimeMillis()
+    ): Pair<String, Long>? {
+        if (repeatType.isNullOrBlank() || repeatType.equals("NONE", ignoreCase = true)) {
+            return null
+        }
+
+        val (targetHour, targetMinute) = com.kairo.app.feature.tasks.alarm.AlarmScheduler.parseTimeHourMinute(dueTime)
+        val candidate = Calendar.getInstance().apply {
+            timeInMillis = now
+            set(Calendar.HOUR_OF_DAY, targetHour)
+            set(Calendar.MINUTE, targetMinute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            if (skipToday) {
+                add(Calendar.DAY_OF_YEAR, 1)
+            }
+        }
+
+        for (i in 0..366) {
+            if (com.kairo.app.feature.tasks.alarm.AlarmScheduler.isCalendarDayMatchingRecurrence(
+                    candidate, repeatType, repeatDays, repeatDates
+                )
+            ) {
+                val nextMillis = candidate.timeInMillis
+                return Pair(formatDisplayDate(null, nextMillis), nextMillis)
+            }
+            candidate.add(Calendar.DAY_OF_YEAR, 1)
+        }
+
+        return null
+    }
+
+    /**
      * Formats the remaining time until targetMillis with a maximum of 2 units:
      * - "X min" if < 60 minutes
      * - "X hrs : Y min" (or "X hrs") if < 24 hours

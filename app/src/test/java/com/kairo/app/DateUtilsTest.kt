@@ -187,4 +187,42 @@ class DateUtilsTest {
         assertNull(DateUtils.formatRemainingTime(baseNow, baseNow))
         assertNull(DateUtils.formatRemainingTime(baseNow - 1000L, baseNow))
     }
+
+    @Test
+    fun testCalculateRolloverDueDate_landsOnTodayEvenAfterDueTimePasses() {
+        val lateNow = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 18, 23, 55, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val result = DateUtils.calculateRolloverDueDate(
+            repeatType = "DAYS",
+            repeatDays = "MON,TUE,WED,THU,FRI,SAT,SUN",
+            repeatDates = null,
+            dueTime = "23:50",
+            skipToday = false,
+            now = lateNow
+        )
+
+        assertNotNull(result)
+        val cal = Calendar.getInstance().apply { timeInMillis = result!!.second }
+        assertEquals(2026, cal.get(Calendar.YEAR))
+        assertEquals(Calendar.DECEMBER, cal.get(Calendar.MONTH))
+        assertEquals(18, cal.get(Calendar.DAY_OF_MONTH))
+
+        val skippedResult = DateUtils.calculateRolloverDueDate(
+            repeatType = "DAYS",
+            repeatDays = "MON,TUE,WED,THU,FRI,SAT,SUN",
+            repeatDates = null,
+            dueTime = "23:50",
+            skipToday = true,
+            now = lateNow
+        )
+
+        assertNotNull(skippedResult)
+        val skippedCal = Calendar.getInstance().apply { timeInMillis = skippedResult!!.second }
+        assertEquals(2026, skippedCal.get(Calendar.YEAR))
+        assertEquals(Calendar.DECEMBER, skippedCal.get(Calendar.MONTH))
+        assertEquals(19, skippedCal.get(Calendar.DAY_OF_MONTH))
+    }
 }
