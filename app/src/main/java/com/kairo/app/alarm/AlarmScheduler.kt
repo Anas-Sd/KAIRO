@@ -24,4 +24,7 @@ object AlarmScheduler {
 
     fun reconcileActiveAlarms(context: Context, tasks: List<Task>) =
         TaskAlarmFacade.reconcileActiveAlarms(context, tasks)
+
+    fun markAlarmTriggered(taskId: String, triggerMillis: Long? = null) =
+        TaskAlarmFacade.markAlarmTriggered(taskId, triggerMillis)
 }

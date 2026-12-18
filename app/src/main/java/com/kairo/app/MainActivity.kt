@@ -29,11 +29,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.kairo.app.feature.tasks.alarm.FullScreenAlarmPermissionManager
 import com.kairo.app.ui.theme.KairoPrimary
 import androidx.lifecycle.lifecycleScope
@@ -81,12 +85,30 @@ class MainActivity : ComponentActivity() {
                     )
                 } else {
                     val session by AuthFeatureFacade.sessionState.collectAsState()
-                    val hasOverlay = FullScreenAlarmPermissionManager.hasOverlayPermission(this@MainActivity)
-                    val hasFullScreenIntent = FullScreenAlarmPermissionManager.hasFullScreenIntentPermission(this@MainActivity)
-                    val hasExactAlarm = FullScreenAlarmPermissionManager.hasExactAlarmPermission(this@MainActivity)
-                    var showOverlayPrompt by remember {
-                        mutableStateOf(!hasOverlay || !hasFullScreenIntent || !hasExactAlarm)
+                    val lifecycleOwner = LocalLifecycleOwner.current
+                    var hasOverlay by remember { mutableStateOf(FullScreenAlarmPermissionManager.hasOverlayPermission(this@MainActivity)) }
+                    var hasFullScreenIntent by remember { mutableStateOf(FullScreenAlarmPermissionManager.hasFullScreenIntentPermission(this@MainActivity)) }
+                    var hasExactAlarm by remember { mutableStateOf(FullScreenAlarmPermissionManager.hasExactAlarmPermission(this@MainActivity)) }
+                    var isBatteryIgnored by remember { mutableStateOf(FullScreenAlarmPermissionManager.isIgnoringBatteryOptimizations(this@MainActivity)) }
+                    var promptDismissedForSession by remember { mutableStateOf(false) }
+
+                    DisposableEffect(lifecycleOwner) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                hasOverlay = FullScreenAlarmPermissionManager.hasOverlayPermission(this@MainActivity)
+                                hasFullScreenIntent = FullScreenAlarmPermissionManager.hasFullScreenIntentPermission(this@MainActivity)
+                                hasExactAlarm = FullScreenAlarmPermissionManager.hasExactAlarmPermission(this@MainActivity)
+                                isBatteryIgnored = FullScreenAlarmPermissionManager.isIgnoringBatteryOptimizations(this@MainActivity)
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose {
+                            lifecycleOwner.lifecycle.removeObserver(observer)
+                        }
                     }
+
+                    val showOverlayPrompt = !promptDismissedForSession &&
+                        (!hasExactAlarm || !hasFullScreenIntent || !hasOverlay || !isBatteryIgnored)
 
                     if (session == null) {
                         AuthFeatureFacade.LoginView()
@@ -95,8 +117,14 @@ class MainActivity : ComponentActivity() {
                     }
 
                     if (showOverlayPrompt) {
+                    val missingStepText = when {
+                        !hasExactAlarm -> "Step needed: Allow 'Alarms & reminders' so KAIRO rings at the exact minute."
+                        !hasFullScreenIntent -> "Step needed: Allow Lock Screen / Full-screen alarms so reminders wake your phone."
+                        !hasOverlay -> "Step needed: Allow 'Display over other apps' so alarms appear while using other apps."
+                        else -> "Step needed: Disable Battery Optimization so Android never delays alarms in sleep/Doze mode."
+                    }
                     AlertDialog(
-                        onDismissRequest = { showOverlayPrompt = false },
+                        onDismissRequest = { promptDismissedForSession = true },
                         icon = {
                             Icon(
                                 imageVector = Icons.Default.NotificationsActive,
@@ -113,7 +141,7 @@ class MainActivity : ComponentActivity() {
                         },
                         text = {
                             Text(
-                                text = "Allow KAIRO to ring alarms when your screen is locked so you never miss a reminder.",
+                                text = missingStepText,
                                 fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -121,15 +149,13 @@ class MainActivity : ComponentActivity() {
                         confirmButton = {
                             Button(
                                 onClick = {
-                                    showOverlayPrompt = false
-                                    if (!hasExactAlarm) {
-                                        FullScreenAlarmPermissionManager.openExactAlarmSettings(this@MainActivity)
-                                    } else if (!hasFullScreenIntent) {
-                                        FullScreenAlarmPermissionManager.openFullScreenIntentSettings(this@MainActivity)
-                                    } else {
-                                        FullScreenAlarmPermissionManager.openOverlaySettings(this@MainActivity)
+                                    when {
+                                        !hasExactAlarm -> FullScreenAlarmPermissionManager.openExactAlarmSettings(this@MainActivity)
+                                        !hasFullScreenIntent -> FullScreenAlarmPermissionManager.openFullScreenIntentSettings(this@MainActivity)
+                                        !hasOverlay -> FullScreenAlarmPermissionManager.openOverlaySettings(this@MainActivity)
+                                        else -> FullScreenAlarmPermissionManager.requestIgnoreBatteryOptimizations(this@MainActivity)
                                     }
-                                    if (FullScreenAlarmPermissionManager.isXiaomiDevice()) {
+                                    if (FullScreenAlarmPermissionManager.isXiaomiDevice() && hasExactAlarm && hasOverlay) {
                                         FullScreenAlarmPermissionManager.openXiaomiPermissions(this@MainActivity)
                                     }
                                 },
@@ -139,7 +165,7 @@ class MainActivity : ComponentActivity() {
                             }
                         },
                         dismissButton = {
-                            OutlinedButton(onClick = { showOverlayPrompt = false }) {
+                            OutlinedButton(onClick = { promptDismissedForSession = true }) {
                                 Text("Not Now")
                             }
                         }
@@ -182,6 +208,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val tasks = com.kairo.app.data.repository.TaskRepository.getAllTasks()
+                if (tasks.isNotEmpty()) {
+                    com.kairo.app.alarm.AlarmScheduler.reconcileActiveAlarms(this@MainActivity, tasks)
+                }
+            }
+        }
         triggerAllSyncs()
 
         // Periodic foreground sync loop every 25 seconds (avoid saturating UI/network on tab navigation)

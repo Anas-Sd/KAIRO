@@ -19,6 +19,15 @@ internal object AlarmScheduler {
 
     private const val TAG = "AlarmScheduler"
     private val armedTriggerCache = ConcurrentHashMap<String, Long>()
+    private val armedExactModeCache = ConcurrentHashMap<String, Boolean>()
+    private val firedTriggerCache = ConcurrentHashMap<String, Long>()
+
+    fun markAlarmTriggered(taskId: String, triggerMillis: Long? = null) {
+        if (taskId.isBlank()) return
+        armedTriggerCache.remove(taskId)
+        armedExactModeCache.remove(taskId)
+        firedTriggerCache[taskId] = triggerMillis ?: System.currentTimeMillis()
+    }
 
     fun isAlarmScheduled(context: Context, taskId: String): Boolean {
         val intent = Intent(context, AlarmReceiver::class.java).apply {
@@ -33,32 +42,47 @@ internal object AlarmScheduler {
         ) != null
     }
 
+    fun resolveEffectiveTriggerMillis(task: Task, now: Long = System.currentTimeMillis()): Long? {
+        if (task.isCompleted || task.id.startsWith("snapshot_")) return null
+
+        val snooze = task.snoozeUntilMillis
+        if (snooze != null && snooze > now - 60_000L) {
+            return snooze
+        }
+
+        var triggerTime = calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis)
+        if ((triggerTime == null || triggerTime <= now - 60_000L) &&
+            !task.repeatType.isNullOrBlank() &&
+            !task.repeatType.equals("NONE", ignoreCase = true)
+        ) {
+            triggerTime = calculateNextFutureTriggerMillis(
+                task.dueTime, task.repeatType, task.repeatDays, task.repeatDates, now
+            )
+        }
+        return triggerTime
+    }
+
     fun reconcileActiveAlarms(context: Context, tasks: List<Task>) {
         val now = System.currentTimeMillis()
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        val canUseExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            alarmManager?.canScheduleExactAlarms() == true
+        } else {
+            true
+        }
         var armedCount = 0
         for (task in tasks) {
-            if (task.isCompleted) continue
-            var triggerTime: Long? = if (task.snoozeUntilMillis != null && task.snoozeUntilMillis > now) {
-                task.snoozeUntilMillis
-            } else {
-                calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis)
-            }
+            if (task.isCompleted || task.id.startsWith("snapshot_")) continue
+            val triggerTime = resolveEffectiveTriggerMillis(task, now) ?: continue
+            if (triggerTime <= now - 60_000L) continue
+            // Never double-ring an occurrence that already fired in this minute window
+            if (triggerTime <= now && firedTriggerCache[task.id] == triggerTime) continue
 
-            if ((triggerTime == null || triggerTime <= now - 60_000L) &&
-                !task.repeatType.isNullOrBlank() &&
-                !task.repeatType.equals("NONE", ignoreCase = true)
-            ) {
-                triggerTime = calculateNextFutureTriggerMillis(
-                    task.dueTime, task.repeatType, task.repeatDays, task.repeatDates, now
-                )
-            }
-
-            if (triggerTime != null && triggerTime > now - 60_000L) {
-                val cached = armedTriggerCache[task.id]
-                if (cached != triggerTime || !isAlarmScheduled(context, task.id)) {
-                    scheduleAlarm(context, task, triggerTime)
-                    armedCount++
-                }
+            val cachedTrigger = armedTriggerCache[task.id]
+            val cachedExact = armedExactModeCache[task.id]
+            if (cachedTrigger != triggerTime || cachedExact != canUseExact || !isAlarmScheduled(context, task.id)) {
+                scheduleAlarm(context, task, triggerTime)
+                armedCount++
             }
         }
         if (armedCount > 0) {
@@ -280,23 +304,22 @@ internal object AlarmScheduler {
     }
 
     fun scheduleAlarm(context: Context, task: Task, overrideTriggerMillis: Long? = null) {
-        if (task.isCompleted) {
+        if (task.isCompleted || task.id.startsWith("snapshot_")) {
             cancelAlarm(context, task.id)
             return
         }
 
-        var triggerTime = overrideTriggerMillis ?: calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis)
+        val now = System.currentTimeMillis()
+        var triggerTime = overrideTriggerMillis ?: resolveEffectiveTriggerMillis(task, now)
         if (triggerTime == null) {
             Log.w(TAG, "Cannot determine trigger time for task: ${task.title}")
             return
         }
 
-        val now = System.currentTimeMillis()
-        if (triggerTime <= now - 60000L) {
-            // For recurring tasks: if the past occurrence wasn't checked off, calculate the next future alarm
+        if (triggerTime <= now - 60_000L) {
             if (!task.repeatType.isNullOrBlank() && !task.repeatType.equals("NONE", ignoreCase = true)) {
                 val nextFuture = calculateNextFutureTriggerMillis(task.dueTime, task.repeatType, task.repeatDays, task.repeatDates, now)
-                if (nextFuture != null && nextFuture > now - 60000L) {
+                if (nextFuture != null && nextFuture > now - 60_000L) {
                     triggerTime = nextFuture
                     Log.i(TAG, "Recurring task '${task.title}' past scheduled time; auto-arming next future occurrence at $triggerTime")
                 } else {
@@ -309,13 +332,18 @@ internal object AlarmScheduler {
             }
         }
 
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        if (overrideTriggerMillis == null && triggerTime <= now && firedTriggerCache[task.id] == triggerTime) {
+            Log.d(TAG, "Alarm for '${task.title}' at $triggerTime already fired in this minute; skipping duplicate ring.")
+            return
+        }
+        if (triggerTime > now) {
+            firedTriggerCache.remove(task.id)
+        }
 
-        // Check exact alarm permission on Android 12+ (API 31+)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            if (!alarmManager.canScheduleExactAlarms()) {
-                Log.w(TAG, "Exact alarm permission not granted yet. Will attempt standard exact alarm.")
-            }
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val canScheduleExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()
+        if (!canScheduleExact) {
+            Log.w(TAG, "Exact alarm permission not granted yet. Will attempt fallback exact alarm.")
         }
 
         val intent = Intent(context, AlarmReceiver::class.java).apply {
@@ -330,6 +358,7 @@ internal object AlarmScheduler {
             putExtra(AlarmReceiver.EXTRA_TASK_LOCATION, task.location ?: "")
             putExtra(AlarmReceiver.EXTRA_TASK_ATTACHMENT, task.attachmentName ?: "")
             putExtra(AlarmReceiver.EXTRA_ALARM_URI, task.alarmToneUri)
+            putExtra(AlarmReceiver.EXTRA_EXPECTED_TRIGGER_MILLIS, triggerTime)
         }
 
         val requestCode = task.id.hashCode()
@@ -340,19 +369,19 @@ internal object AlarmScheduler {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Intent opening MainActivity when user taps the status bar alarm icon
+        // Intent opening MainActivity when user taps the status bar alarm icon (distinct requestCode from AlarmActivity FSI)
         val showIntent = Intent(context, MainActivity::class.java).apply {
             data = Uri.parse("kairo://task_show/${task.id}")
         }
         val showPendingIntent = PendingIntent.getActivity(
             context,
-            requestCode,
+            ("show_${task.id}").hashCode(),
             showIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+            if (!canScheduleExact) {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
                 Log.i(TAG, "Scheduled alarm with setAndAllowWhileIdle for '${task.title}' at $triggerTime")
             } else {
@@ -360,13 +389,15 @@ internal object AlarmScheduler {
                 alarmManager.setAlarmClock(alarmClockInfo, pendingIntent)
                 Log.i(TAG, "Successfully scheduled alarm clock for '${task.title}' at $triggerTime")
             }
-            // Save to Device-Protected storage for Direct Boot survival across reboots/scheduled power-on
             armedTriggerCache[task.id] = triggerTime
+            armedExactModeCache[task.id] = canScheduleExact
             DirectBootAlarmStore.saveAlarm(context, task, triggerTime)
         } catch (e: SecurityException) {
             Log.w(TAG, "SecurityException on setAlarmClock, falling back to setAndAllowWhileIdle", e)
             try {
                 alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
+                armedTriggerCache[task.id] = triggerTime
+                armedExactModeCache[task.id] = false
                 DirectBootAlarmStore.saveAlarm(context, task, triggerTime)
             } catch (ex: Exception) {
                 Log.e(TAG, "Failed fallback alarm scheduling", ex)
@@ -378,6 +409,8 @@ internal object AlarmScheduler {
 
     fun cancelAlarm(context: Context, taskId: String) {
         armedTriggerCache.remove(taskId)
+        armedExactModeCache.remove(taskId)
+        firedTriggerCache.remove(taskId)
         DirectBootAlarmStore.removeAlarm(context, taskId)
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val requestCode = taskId.hashCode()

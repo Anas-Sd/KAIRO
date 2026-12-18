@@ -192,9 +192,9 @@ object DirectBootAlarmStore {
             val now = System.currentTimeMillis()
 
             val activeItems = tasks
-                .filter { !it.isCompleted }
+                .filter { !it.isCompleted && !it.id.startsWith("snapshot_") }
                 .mapNotNull { task ->
-                    val trigger = AlarmScheduler.calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis)
+                    val trigger = AlarmScheduler.resolveEffectiveTriggerMillis(task, now)
                     if (trigger != null && trigger > (now - 15 * 60 * 1000L)) {
                         DirectBootAlarmItem(
                             taskId = task.id,

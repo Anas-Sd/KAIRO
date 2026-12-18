@@ -163,16 +163,17 @@ open class AlarmActivity : ComponentActivity() {
                             DirectBootAlarmStore.removeAlarm(this@AlarmActivity, taskId)
                             AlarmScheduler.cancelAlarm(this@AlarmActivity, taskId)
                             if (DirectBootAlarmStore.isUserUnlocked(this@AlarmActivity)) {
+                                runCatching { LocalTaskDatabase.getInstance(this@AlarmActivity).insertAlarmLog(taskId, "COMPLETED", "Completed via alarm") }
                                 runCatching { TaskRepository.markTaskCompleted(taskId) }
                             } else {
                                 DirectBootAlarmStore.recordPendingAction(this@AlarmActivity, taskId, "COMPLETE")
                             }
+                        } else {
+                            sendBroadcast(Intent(this@AlarmActivity, AlarmReceiver::class.java).apply {
+                                action = AlarmReceiver.ACTION_COMPLETE_ALARM
+                                putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
+                            })
                         }
-                        val completeIntent = Intent(this@AlarmActivity, AlarmReceiver::class.java).apply {
-                            action = AlarmReceiver.ACTION_COMPLETE_ALARM
-                            putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
-                        }
-                        sendBroadcast(completeIntent)
                         android.widget.Toast.makeText(this@AlarmActivity, "Task marked as completed", android.widget.Toast.LENGTH_SHORT).show()
                         finish()
                     },
@@ -203,19 +204,12 @@ open class AlarmActivity : ComponentActivity() {
                                     snoozeUntilMillis = null,
                                     updatedAt = System.currentTimeMillis()
                                 )
+                                runCatching { LocalTaskDatabase.getInstance(this@AlarmActivity).insertAlarmLog(taskId, "POSTPONED", "Postponed to $newDateStr at $newTimeStr") }
                                 runCatching { TaskRepository.updateTask(updated) }
                                 AlarmScheduler.cancelAlarm(this@AlarmActivity, taskId)
                                 AlarmScheduler.scheduleAlarm(this@AlarmActivity, updated, targetMillis)
                             }
                         }
-                        val postponeIntent = Intent(this@AlarmActivity, AlarmReceiver::class.java).apply {
-                            action = AlarmReceiver.ACTION_POSTPONE_ALARM
-                            putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
-                            putExtra(AlarmReceiver.EXTRA_POSTPONE_DATE, newDateStr)
-                            putExtra(AlarmReceiver.EXTRA_POSTPONE_TIME, newTimeStr)
-                            putExtra(AlarmReceiver.EXTRA_POSTPONE_MILLIS, targetMillis)
-                        }
-                        sendBroadcast(postponeIntent)
                         Toast.makeText(this@AlarmActivity, "Task postponed to $newDateStr at $newTimeStr", Toast.LENGTH_LONG).show()
                         finish()
                     },
@@ -224,21 +218,24 @@ open class AlarmActivity : ComponentActivity() {
                         val snoozeMillis = System.currentTimeMillis() + (minutes * 60 * 1000L)
                         if (taskId.isNotBlank()) {
                             runCatching { TaskRepository.snoozeTask(taskId, snoozeMillis) }
+                            val snoozeFormatted = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(snoozeMillis))
+                            runCatching { LocalTaskDatabase.getInstance(this@AlarmActivity).insertAlarmLog(taskId, "SNOOZED", "Snoozed for $minutes min (until $snoozeFormatted)") }
+                        } else {
+                            val snoozeIntent = Intent(this@AlarmActivity, AlarmReceiver::class.java).apply {
+                                action = AlarmReceiver.ACTION_SNOOZE_ALARM
+                                putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
+                                putExtra(AlarmReceiver.EXTRA_SNOOZE_MINUTES, minutes)
+                                putExtra(AlarmReceiver.EXTRA_TASK_TITLE, title)
+                                putExtra(AlarmReceiver.EXTRA_TASK_NOTES, notes)
+                                putExtra(AlarmReceiver.EXTRA_TASK_PRIORITY, priority)
+                                putExtra(AlarmReceiver.EXTRA_TASK_DUE_DATE, dueDate)
+                                putExtra(AlarmReceiver.EXTRA_TASK_DUE_TIME, dueTime)
+                                putExtra(AlarmReceiver.EXTRA_TASK_LOCATION, location)
+                                putExtra(AlarmReceiver.EXTRA_TASK_ATTACHMENT, attachment)
+                                putExtra(AlarmReceiver.EXTRA_ALARM_URI, intent.getStringExtra(AlarmRingingService.EXTRA_ALARM_URI))
+                            }
+                            sendBroadcast(snoozeIntent)
                         }
-                        val snoozeIntent = Intent(this@AlarmActivity, AlarmReceiver::class.java).apply {
-                            action = AlarmReceiver.ACTION_SNOOZE_ALARM
-                            putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
-                            putExtra(AlarmReceiver.EXTRA_SNOOZE_MINUTES, minutes)
-                            putExtra(AlarmReceiver.EXTRA_TASK_TITLE, title)
-                            putExtra(AlarmReceiver.EXTRA_TASK_NOTES, notes)
-                            putExtra(AlarmReceiver.EXTRA_TASK_PRIORITY, priority)
-                            putExtra(AlarmReceiver.EXTRA_TASK_DUE_DATE, dueDate)
-                            putExtra(AlarmReceiver.EXTRA_TASK_DUE_TIME, dueTime)
-                            putExtra(AlarmReceiver.EXTRA_TASK_LOCATION, location)
-                            putExtra(AlarmReceiver.EXTRA_TASK_ATTACHMENT, attachment)
-                            putExtra(AlarmReceiver.EXTRA_ALARM_URI, intent.getStringExtra(AlarmRingingService.EXTRA_ALARM_URI))
-                        }
-                        sendBroadcast(snoozeIntent)
                         android.widget.Toast.makeText(this@AlarmActivity, "Alarm snoozed for $minutes minutes", android.widget.Toast.LENGTH_SHORT).show()
                         finish()
                     },
@@ -248,16 +245,12 @@ open class AlarmActivity : ComponentActivity() {
                             DirectBootAlarmStore.removeAlarm(this@AlarmActivity, taskId)
                             AlarmScheduler.cancelAlarm(this@AlarmActivity, taskId)
                             if (DirectBootAlarmStore.isUserUnlocked(this@AlarmActivity)) {
+                                runCatching { LocalTaskDatabase.getInstance(this@AlarmActivity).insertAlarmLog(taskId, "DISMISSED", "Alarm dismissed (moved to Overdue)") }
                                 runCatching { TaskRepository.markTaskOverdue(taskId) }
                             } else {
                                 DirectBootAlarmStore.recordPendingAction(this@AlarmActivity, taskId, "DISMISS")
                             }
                         }
-                        val dismissIntent = Intent(this@AlarmActivity, AlarmReceiver::class.java).apply {
-                            action = AlarmReceiver.ACTION_DISMISS_ALARM
-                            putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
-                        }
-                        sendBroadcast(dismissIntent)
                         android.widget.Toast.makeText(this@AlarmActivity, "Alarm dismissed • Task moved to Overdue", android.widget.Toast.LENGTH_SHORT).show()
                         finish()
                     },
@@ -267,16 +260,12 @@ open class AlarmActivity : ComponentActivity() {
                             DirectBootAlarmStore.removeAlarm(this@AlarmActivity, taskId)
                             AlarmScheduler.cancelAlarm(this@AlarmActivity, taskId)
                             if (DirectBootAlarmStore.isUserUnlocked(this@AlarmActivity)) {
+                                runCatching { LocalTaskDatabase.getInstance(this@AlarmActivity).insertAlarmLog(taskId, "DISMISSED", "Alarm dismissed (moved to Overdue)") }
                                 runCatching { TaskRepository.markTaskOverdue(taskId) }
                             } else {
                                 DirectBootAlarmStore.recordPendingAction(this@AlarmActivity, taskId, "DISMISS")
                             }
                         }
-                        val dismissIntent = Intent(this@AlarmActivity, AlarmReceiver::class.java).apply {
-                            action = AlarmReceiver.ACTION_DISMISS_ALARM
-                            putExtra(AlarmReceiver.EXTRA_TASK_ID, taskId)
-                        }
-                        sendBroadcast(dismissIntent)
                         android.widget.Toast.makeText(this@AlarmActivity, "Alarm dismissed • Task moved to Overdue", android.widget.Toast.LENGTH_SHORT).show()
                         finish()
                     }
@@ -310,10 +299,9 @@ open class AlarmActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        try {
-            AlarmOverlayManager.dismiss()
-        } catch (_: Exception) {}
-        AlarmRingingService.stop(this)
+        // Do NOT stop AlarmRingingService or AlarmOverlayManager here:
+        // Lockscreen / keyguard transitions or OS recreation can destroy AlarmActivity
+        // before the user has acted. Explicit action buttons & notification actions stop ringing.
         super.onDestroy()
         try {
             unregisterReceiver(finishReceiver)

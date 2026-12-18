@@ -86,11 +86,8 @@ class KairoFirebaseMessagingService : FirebaseMessagingService() {
                     if (isCompleted) {
                         AlarmScheduler.cancelAlarm(applicationContext, taskId)
                     } else {
-                        val trigger = AlarmScheduler.calculateTriggerMillis(dueDate, dueTime, dueDateMillis)
-                        if (trigger != null && trigger > System.currentTimeMillis()) {
-                            AlarmScheduler.scheduleAlarm(applicationContext, directTask, trigger)
-                            Log.i(TAG, "Exact hardware alarm scheduled for '$title' at $trigger")
-                        }
+                        AlarmScheduler.scheduleAlarm(applicationContext, directTask)
+                        Log.i(TAG, "Exact hardware alarm evaluated/scheduled for '$title'")
                     }
 
                     if (lat != null && lng != null) {
@@ -107,17 +104,8 @@ class KairoFirebaseMessagingService : FirebaseMessagingService() {
 
                     val localDb = LocalTaskDatabase.getInstance(applicationContext)
                     val allTasks = localDb.getTasksForUser(userCode)
-                    val now = System.currentTimeMillis()
-
-                    var scheduledCount = 0
-                    allTasks.filter { !it.isCompleted }.forEach { task ->
-                        val trigger = AlarmScheduler.calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis)
-                        if (trigger != null && trigger > now) {
-                            AlarmScheduler.scheduleAlarm(applicationContext, task, trigger)
-                            scheduledCount++
-                        }
-                    }
-                    Log.i(TAG, "FCM wakeup sync complete. Verified/scheduled alarms for $scheduledCount active tasks.")
+                    AlarmScheduler.reconcileActiveAlarms(applicationContext, allTasks)
+                    Log.i(TAG, "FCM wakeup sync complete. Reconciled alarms for ${allTasks.size} tasks.")
 
                     TaskLocationFacade.syncGeofencesWithActiveTasks(applicationContext)
                     SyncManager.onSyncComplete?.invoke()

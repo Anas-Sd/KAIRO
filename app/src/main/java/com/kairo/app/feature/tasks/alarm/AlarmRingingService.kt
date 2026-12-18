@@ -33,6 +33,7 @@ import java.io.File
 open class AlarmRingingService : Service() {
 
     private var mediaPlayer: MediaPlayer? = null
+    private var toneGenerator: android.media.ToneGenerator? = null
     private var vibrator: Vibrator? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var currentTaskId: String? = null
@@ -161,11 +162,11 @@ open class AlarmRingingService : Service() {
         currentTaskId = taskId
 
         // Validation guard: Terminate immediately if task is completed or deleted
+        // Use fast Direct LocalTaskDatabase lookup so cold service wakeups don't trigger TaskRepository.init network/geofence work before startForeground().
         if (taskId.isNotBlank()) {
             val isUnlocked = DirectBootAlarmStore.isUserUnlocked(this)
             if (isUnlocked) {
-                val task = TaskRepository.getTaskById(taskId)
-                    ?: runCatching { LocalTaskDatabase.getInstance(this).getTaskById(taskId) }.getOrNull()
+                val task = runCatching { LocalTaskDatabase.getInstance(this).getTaskById(taskId) }.getOrNull()
                 if (task == null || task.isCompleted) {
                     Log.i(TAG, "Task '$taskId' is completed or deleted. Terminating AlarmRingingService immediately.")
                     stopRingingAndSelf()
@@ -202,13 +203,7 @@ open class AlarmRingingService : Service() {
             Log.w(TAG, "Could not acquire ringing WakeLock: ${e.message}")
         }
 
-        // 1. Play Alarm Audio via MediaPlayer on USAGE_ALARM
-        playAlarmSound(toneUriStr)
-
-        // 2. Start Alarm Vibration
-        startVibration()
-
-        // 3. Build & Show Heads-Up Notification with FullScreenIntent
+        // 1. MUST enter foreground immediately before any I/O or MediaPlayer.prepare() to avoid Android 12+ FGS start timeout ANR
         val notification = buildAlarmNotification(
             taskId = taskId,
             title = title,
@@ -231,6 +226,12 @@ open class AlarmRingingService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
+        // 2. Play Alarm Audio via MediaPlayer on USAGE_ALARM (with ToneGenerator fallback if MediaPlayer fails)
+        playAlarmSound(toneUriStr)
+
+        // 3. Start Alarm Vibration
+        startVibration()
+
         // 3.5. Direct full-screen WindowManager overlay directly over ANY foreground app (Instagram, YouTube, etc.)
         try {
             AlarmOverlayManager.show(
@@ -248,12 +249,11 @@ open class AlarmRingingService : Service() {
             Log.e(TAG, "Failed to display full-screen WindowManager overlay: ${e.message}")
         }
 
-        // 4. Force AlarmActivity directly to the foreground for full-screen alarm experience
+        // 4. Backup launch if Activity wasn't already brought to foreground by AlarmReceiver
         try {
             val fullScreenIntent = Intent(this, AlarmActivity::class.java).apply {
                 setFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
-                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP or
                     Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
                 )
@@ -387,19 +387,25 @@ open class AlarmRingingService : Service() {
                 val defaultAlarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                if (defaultAlarmUri == null) {
+                    throw IllegalStateException("No system default alarm/ringtone URI found")
+                }
                 Log.w(TAG, "Custom tone not loaded, falling back to system alarm: $defaultAlarmUri")
                 player.setDataSource(applicationContext, defaultAlarmUri)
             }
 
             player.prepare()
 
-            // Request exclusive audio focus & boost STREAM_ALARM volume to 80% before playing
+            // Request exclusive audio focus & boost STREAM_ALARM volume to at least 80% before playing (without lowering user's 100%)
             val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
             if (audioManager != null) {
                 try {
                     val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                    val currentVol = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
                     val targetVol = (maxVol * 0.8f).toInt().coerceAtLeast(1)
-                    audioManager.setStreamVolume(AudioManager.STREAM_ALARM, targetVol, 0)
+                    if (currentVol < targetVol) {
+                        audioManager.setStreamVolume(AudioManager.STREAM_ALARM, targetVol, 0)
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "Could not set STREAM_ALARM volume: ${e.message}")
                 }
@@ -434,20 +440,30 @@ open class AlarmRingingService : Service() {
                 val fallbackUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                mediaPlayer = MediaPlayer().apply {
-                    setDataSource(applicationContext, fallbackUri)
-                    setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    isLooping = true
-                    prepare()
-                    start()
+                if (fallbackUri != null) {
+                    mediaPlayer = MediaPlayer().apply {
+                        setDataSource(applicationContext, fallbackUri)
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        isLooping = true
+                        prepare()
+                        start()
+                    }
+                } else {
+                    throw IllegalStateException("All system ringtone URIs are null")
                 }
             } catch (ex: Exception) {
-                Log.e(TAG, "Fatal failure in fallback alarm player", ex)
+                Log.e(TAG, "MediaPlayer fallback failed; activating ToneGenerator alarm fallback", ex)
+                runCatching {
+                    toneGenerator?.release()
+                    toneGenerator = android.media.ToneGenerator(AudioManager.STREAM_ALARM, 100).apply {
+                        startTone(android.media.ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK)
+                    }
+                }
             }
         }
     }
@@ -501,7 +517,7 @@ open class AlarmRingingService : Service() {
 
         val fullScreenPendingIntent = PendingIntent.getActivity(
             this,
-            taskId.hashCode(),
+            ("alarm_fsi_$taskId").hashCode(),
             fullScreenIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             options
@@ -597,16 +613,9 @@ open class AlarmRingingService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        Log.i(TAG, "onTaskRemoved called - app swiped from recents")
-        val taskId = currentTaskId
-        if (!taskId.isNullOrBlank()) {
-            val dismissIntent = Intent(this, AlarmReceiver::class.java).apply {
-                action = AlarmReceiver.ACTION_DISMISS_ALARM
-                putExtra(EXTRA_TASK_ID, taskId)
-            }
-            sendBroadcast(dismissIntent)
-        }
-        stopRingingAndSelf()
+        // Keep foreground ringing alive if Android/OEM clears recent tasks while an alarm is ringing.
+        // Alarm stops only on explicit Complete, Snooze, Postpone, or Dismiss actions.
+        Log.i(TAG, "onTaskRemoved called - keeping active alarm ringing")
         super.onTaskRemoved(rootIntent)
     }
 
@@ -626,6 +635,12 @@ open class AlarmRingingService : Service() {
             mediaPlayer?.stop()
             mediaPlayer?.release()
             mediaPlayer = null
+        } catch (_: Exception) {}
+
+        try {
+            toneGenerator?.stopTone()
+            toneGenerator?.release()
+            toneGenerator = null
         } catch (_: Exception) {}
 
         try {

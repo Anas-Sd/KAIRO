@@ -776,6 +776,7 @@ object TaskRepository {
         val userCode = AuthManager.getUserCode() ?: ""
         localDb.deleteTasksBatch(toDeleteIds.toList())
         for (id in toDeleteIds) {
+            AlarmScheduler.cancelAlarm(KairoApplication.instance, id)
             val taskTitle = current.find { it.id == id }?.title ?: "Task"
             localDb.enqueueSyncAction(id, "DELETE", taskTitle, userCode)
         }
@@ -820,6 +821,7 @@ object TaskRepository {
         val userCode = AuthManager.getUserCode() ?: ""
         localDb.deleteTasksBatch(toDeleteIds.toList())
         for (id in toDeleteIds) {
+            AlarmScheduler.cancelAlarm(KairoApplication.instance, id)
             val taskTitle = current.find { it.id == id }?.title ?: target.title
             localDb.enqueueSyncAction(id, "DELETE", taskTitle, userCode)
         }
@@ -891,17 +893,17 @@ object TaskRepository {
         if (toDeleteIds.isNotEmpty()) {
             localDb.deleteTasksBatch(toDeleteIds.toList())
             for (id in toDeleteIds) {
+                AlarmScheduler.cancelAlarm(KairoApplication.instance, id)
                 localDb.enqueueSyncAction(id, "DELETE", "", userCode)
             }
         }
         localDb.saveTasksBatch(restored, userCode, syncStatus = "PENDING")
         for (t in restored) {
             localDb.enqueueSyncAction(t.id, "UPDATE", json.encodeToString(TaskDto.fromDomain(t, userCode)), userCode)
-            if (!t.isCompleted) {
-                val trigger = AlarmScheduler.calculateTriggerMillis(t.dueDate, t.dueTime, t.dueDateMillis)
-                if (trigger != null && trigger > System.currentTimeMillis()) {
-                    AlarmScheduler.scheduleAlarm(KairoApplication.instance, t, trigger)
-                }
+            if (t.isCompleted) {
+                AlarmScheduler.cancelAlarm(KairoApplication.instance, t.id)
+            } else {
+                AlarmScheduler.scheduleAlarm(KairoApplication.instance, t)
             }
         }
         SyncManager.triggerSync()

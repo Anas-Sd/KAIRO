@@ -23,7 +23,8 @@ class BootReceiver : BroadcastReceiver() {
                 action == "com.htc.intent.action.QUICKBOOT_POWERON" ||
                 action == Intent.ACTION_MY_PACKAGE_REPLACED ||
                 action == Intent.ACTION_TIME_CHANGED ||
-                action == Intent.ACTION_TIMEZONE_CHANGED
+                action == Intent.ACTION_TIMEZONE_CHANGED ||
+                action == "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"
 
         if (!isBoot) return
 
@@ -54,19 +55,10 @@ class BootReceiver : BroadcastReceiver() {
 
                     // CE storage is accessible. Reschedule from LocalTaskDatabase / TaskRepository
                     val userCode = runCatching { com.kairo.app.data.auth.AuthManager.getUserCode() }.getOrNull()
-                    val tasks = TaskRepository.getAllTasks().ifEmpty {
-                        runCatching {
-                            com.kairo.app.data.local.LocalTaskDatabase.getInstance(context).getTasksForUser(userCode)
-                        }.getOrDefault(emptyList())
-                    }
+                    val tasks = com.kairo.app.data.local.LocalTaskDatabase.getInstance(context).getTasksForUser(userCode)
 
-                    tasks.filter { !it.isCompleted }.forEach { task ->
-                        val trigger = AlarmScheduler.calculateTriggerMillis(task.dueDate, task.dueTime, task.dueDateMillis)
-                        if (trigger != null && trigger > now) {
-                            AlarmScheduler.scheduleAlarm(context, task, trigger)
-                            Log.d("BootReceiver", "Rescheduled alarm for '${task.title}' at $trigger")
-                        }
-                    }
+                    // Reconcile all active, snoozed, and recurring alarms
+                    AlarmScheduler.reconcileActiveAlarms(context, tasks)
 
                     // Keep Device-Protected storage in sync
                     DirectBootAlarmStore.syncFromTasks(context, tasks)

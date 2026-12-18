@@ -34,6 +34,10 @@ object TaskAlarmFacade {
         AlarmScheduler.reconcileActiveAlarms(context, tasks)
     }
 
+    fun markAlarmTriggered(taskId: String, triggerMillis: Long? = null) {
+        AlarmScheduler.markAlarmTriggered(taskId, triggerMillis)
+    }
+
     /**
      * Calculate trigger timestamp in epoch milliseconds from human-readable due date/time strings.
      */
