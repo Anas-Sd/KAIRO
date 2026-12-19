@@ -3,6 +3,7 @@ package com.kairo.app
 import com.kairo.app.feature.lists.data.ListRepository
 import com.kairo.app.feature.lists.model.ListItem
 import com.kairo.app.feature.lists.model.ListWithStats
+import com.kairo.app.feature.lists.model.SublistStyle
 import com.kairo.app.feature.lists.model.TaskList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -423,5 +424,35 @@ class ListHierarchyTest {
         assertTrue(forbidden.contains("c"))
         // "a" is forbidden
         assertTrue(forbidden.contains("a"))
+    }
+
+    @Test
+    fun testSublistStyle_defaultsToPage() {
+        val item = createItem("default-item")
+        assertEquals(SublistStyle.PAGE, item.sublistStyle)
+
+        val emptyParsed = ListRepository.parseItemMetadata(null)
+        assertEquals(null, emptyParsed.notes)
+        assertTrue(emptyParsed.images.isEmpty())
+        assertEquals(SublistStyle.PAGE, emptyParsed.sublistStyle)
+    }
+
+    @Test
+    fun testSublistStyle_metadataSerializationRoundTrip() {
+        val inlineNoNotes = ListRepository.serializeItemMetadata(null, emptyList(), SublistStyle.INLINE)
+        val parsedNoNotes = ListRepository.parseItemMetadata(inlineNoNotes)
+        assertEquals(null, parsedNoNotes.notes)
+        assertEquals(SublistStyle.INLINE, parsedNoNotes.sublistStyle)
+
+        val inlineWithNotes = ListRepository.serializeItemMetadata("Buy SSD and RAM", emptyList(), SublistStyle.INLINE)
+        val parsedWithNotes = ListRepository.parseItemMetadata(inlineWithNotes)
+        assertEquals("Buy SSD and RAM", parsedWithNotes.notes)
+        assertEquals(SublistStyle.INLINE, parsedWithNotes.sublistStyle)
+
+        val pageWithNotes = ListRepository.serializeItemMetadata("Regular notes", emptyList(), SublistStyle.PAGE)
+        assertEquals("Regular notes", pageWithNotes)
+        val parsedPage = ListRepository.parseItemMetadata(pageWithNotes)
+        assertEquals("Regular notes", parsedPage.notes)
+        assertEquals(SublistStyle.PAGE, parsedPage.sublistStyle)
     }
 }

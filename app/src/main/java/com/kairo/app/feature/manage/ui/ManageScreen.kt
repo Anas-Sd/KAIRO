@@ -1005,7 +1005,7 @@ fun ManageScreen(
             item = synthetic,
             hasSubtasks = row.subtaskCount > 0,
             onDismiss = { editTarget = null },
-            onConfirm = { updatedTitle, updatedIconName, updatedNotes, updatedTargetDate, updatedTargetDateMillis ->
+            onConfirm = { updatedTitle, updatedIconName, updatedNotes, updatedTargetDate, updatedTargetDateMillis, updatedSublistStyle ->
                 if (row.isStaged) {
                     ManageRepository.updateStagedItem(
                         bucketId = bucketId,
@@ -1021,7 +1021,8 @@ fun ManageScreen(
                             iconName = updatedIconName,
                             notes = updatedNotes,
                             targetDate = updatedTargetDate,
-                            targetDateMillis = updatedTargetDateMillis
+                            targetDateMillis = updatedTargetDateMillis,
+                            sublistStyle = updatedSublistStyle
                         )
                     )
                 }
@@ -1035,7 +1036,7 @@ fun ManageScreen(
         AddSubtasksToLeafDialog(
             leafItem = synthetic,
             onDismiss = { promoteTarget = null },
-            onConfirm = { updatedTitle, updatedIconName, subtasks ->
+            onConfirm = { updatedTitle, updatedIconName, subtasks, sublistStyle ->
                 if (row.isStaged) {
                     ManageRepository.promoteStagedItemWithSubtasks(
                         bucketId = bucketId,
@@ -1049,7 +1050,8 @@ fun ManageScreen(
                         itemId = row.id,
                         updatedTitle = updatedTitle,
                         updatedIconName = updatedIconName,
-                        subtaskTitles = subtasks
+                        subtaskTitles = subtasks,
+                        sublistStyle = sublistStyle
                     )
                 }
                 promoteTarget = null

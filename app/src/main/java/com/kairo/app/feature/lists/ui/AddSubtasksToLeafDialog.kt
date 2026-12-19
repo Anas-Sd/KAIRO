@@ -25,9 +25,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddReaction
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,6 +62,7 @@ import androidx.compose.ui.window.Dialog
 import com.kairo.app.feature.lists.model.ListIconCatalog
 import com.kairo.app.feature.lists.model.ListIconDisplay
 import com.kairo.app.feature.lists.model.ListItem
+import com.kairo.app.feature.lists.model.SublistStyle
 import com.kairo.app.ui.theme.KairoOutlineVariant
 import com.kairo.app.ui.theme.KairoPrimary
 import com.kairo.app.ui.theme.KairoSurfaceContainer
@@ -77,7 +81,7 @@ import com.kairo.app.ui.theme.KairoSurfaceContainerLow
 fun AddSubtasksToLeafDialog(
     leafItem: ListItem,
     onDismiss: () -> Unit,
-    onConfirm: (updatedTitle: String, updatedIconName: String, subtasks: List<String>) -> Unit
+    onConfirm: (updatedTitle: String, updatedIconName: String, subtasks: List<String>, sublistStyle: SublistStyle) -> Unit
 ) {
     var title by remember { mutableStateOf(leafItem.title) }
     var selectedIcon by remember {
@@ -85,6 +89,7 @@ fun AddSubtasksToLeafDialog(
             if (leafItem.iconName.isNotBlank() && leafItem.iconName != "list") leafItem.iconName else "category"
         )
     }
+    var selectedStyle by remember(leafItem.id) { mutableStateOf(leafItem.sublistStyle) }
     var titleError by remember { mutableStateOf<String?>(null) }
 
     var subtaskInputText by remember { mutableStateOf("") }
@@ -310,6 +315,14 @@ fun AddSubtasksToLeafDialog(
 
                 Spacer(modifier = Modifier.height(16.dp))
 
+                // Sublist Style selector (Page vs Inline)
+                SublistStyleSelector(
+                    selectedStyle = selectedStyle,
+                    onSelect = { selectedStyle = it }
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
                 // Field C: Subtasks field (with continuity of addition)
                 Text(
                     text = "Subtasks",
@@ -454,7 +467,7 @@ fun AddSubtasksToLeafDialog(
                                 subtaskError = "Please enter at least one subtask"
                                 return@Button
                             }
-                            onConfirm(cleanTitle, selectedIcon, subtaskList.toList())
+                            onConfirm(cleanTitle, selectedIcon, subtaskList.toList(), selectedStyle)
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -539,5 +552,94 @@ fun AddSubtasksToLeafDialog(
                 }
             }
         )
+    }
+}
+
+@Composable
+internal fun SublistStyleSelector(
+    selectedStyle: SublistStyle,
+    onSelect: (SublistStyle) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "Sublist Style",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            SublistStyleOptionCard(
+                title = "Open as Page",
+                subtitle = "Separate subpage",
+                icon = Icons.Default.ChevronRight,
+                selected = selectedStyle == SublistStyle.PAGE,
+                onClick = { onSelect(SublistStyle.PAGE) },
+                modifier = Modifier.weight(1f)
+            )
+            SublistStyleOptionCard(
+                title = "Expand Inline",
+                subtitle = "Expand inside list",
+                icon = Icons.Default.ExpandMore,
+                selected = selectedStyle == SublistStyle.INLINE,
+                onClick = { onSelect(SublistStyle.INLINE) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SublistStyleOptionCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) KairoPrimary.copy(alpha = 0.14f) else KairoSurfaceContainerLow,
+        border = BorderStroke(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = if (selected) KairoPrimary else KairoOutlineVariant.copy(alpha = 0.25f)
+        ),
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) KairoPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }

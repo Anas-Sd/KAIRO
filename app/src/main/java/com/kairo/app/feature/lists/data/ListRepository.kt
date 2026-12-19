@@ -7,6 +7,7 @@ import com.kairo.app.KairoApplication
 import com.kairo.app.data.auth.AuthManager
 import com.kairo.app.feature.lists.model.ListItem
 import com.kairo.app.feature.lists.model.ListWithStats
+import com.kairo.app.feature.lists.model.SublistStyle
 import com.kairo.app.feature.lists.model.TaskList
 import com.kairo.app.feature.sync.SupabaseClient
 import kotlinx.coroutines.CoroutineScope
@@ -70,43 +71,71 @@ object ListRepository {
     }
 
     private const val IMAGES_MARKER = "\n__IMAGES__:"
+    private const val STYLE_INLINE_TOKEN = "__SUBLIST_STYLE__:INLINE"
+    private const val STYLE_MARKER = "\n$STYLE_INLINE_TOKEN"
 
-    private fun parseNotesAndImages(rawNotes: String?): Pair<String?, List<String>> {
-        if (rawNotes.isNullOrBlank()) return Pair(null, emptyList())
-        val idx = rawNotes.indexOf(IMAGES_MARKER)
-        if (idx != -1) {
-            val cleanNotes = rawNotes.substring(0, idx).trim().takeIf { it.isNotBlank() }
-            val jsonStr = rawNotes.substring(idx + IMAGES_MARKER.length).trim()
-            val images = try {
+    internal data class ParsedItemMetadata(
+        val notes: String?,
+        val images: List<String>,
+        val sublistStyle: SublistStyle
+    )
+
+    internal fun parseItemMetadata(rawNotes: String?): ParsedItemMetadata {
+        if (rawNotes.isNullOrBlank()) return ParsedItemMetadata(null, emptyList(), SublistStyle.PAGE)
+
+        var working = rawNotes
+        var images: List<String> = emptyList()
+
+        val imgIdx = working.indexOf(IMAGES_MARKER)
+        if (imgIdx != -1) {
+            val jsonStr = working.substring(imgIdx + IMAGES_MARKER.length).trim()
+            working = working.substring(0, imgIdx)
+            images = try {
                 val array = JSONArray(jsonStr)
                 (0 until array.length()).map { array.getString(it) }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 emptyList()
             }
-            return Pair(cleanNotes, images)
-        }
-        if (rawNotes.startsWith("__IMAGES__:")) {
-            val jsonStr = rawNotes.removePrefix("__IMAGES__:").trim()
-            val images = try {
+        } else if (working.startsWith("__IMAGES__:")) {
+            val jsonStr = working.removePrefix("__IMAGES__:").trim()
+            working = ""
+            images = try {
                 val array = JSONArray(jsonStr)
                 (0 until array.length()).map { array.getString(it) }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 emptyList()
             }
-            return Pair(null, images)
         }
-        return Pair(rawNotes, emptyList())
+
+        var sublistStyle = SublistStyle.PAGE
+        val styleIdx = working.indexOf(STYLE_MARKER)
+        if (styleIdx != -1) {
+            sublistStyle = SublistStyle.INLINE
+            working = (working.substring(0, styleIdx) + working.substring(styleIdx + STYLE_MARKER.length)).trim()
+        } else if (working.trim() == STYLE_INLINE_TOKEN) {
+            sublistStyle = SublistStyle.INLINE
+            working = ""
+        } else if (working.contains(STYLE_INLINE_TOKEN)) {
+            sublistStyle = SublistStyle.INLINE
+            working = working.replace(STYLE_INLINE_TOKEN, "").trim()
+        }
+
+        val cleanNotes = working.trim().takeIf { it.isNotBlank() }
+        return ParsedItemMetadata(cleanNotes, images, sublistStyle)
     }
 
-    private fun serializeNotesAndImages(notes: String?, images: List<String>): String? {
-        val cleanNotes = notes?.trim() ?: ""
+    internal fun serializeItemMetadata(notes: String?, images: List<String>, sublistStyle: SublistStyle): String? {
+        var out = notes?.trim() ?: ""
+        if (sublistStyle == SublistStyle.INLINE) {
+            out = if (out.isNotBlank()) "$out$STYLE_MARKER" else STYLE_INLINE_TOKEN
+        }
         if (images.isEmpty()) {
-            return cleanNotes.takeIf { it.isNotBlank() }
+            return out.takeIf { it.isNotBlank() }
         }
         val array = JSONArray()
         images.forEach { array.put(it) }
-        return if (cleanNotes.isNotBlank()) {
-            cleanNotes + IMAGES_MARKER + array.toString()
+        return if (out.isNotBlank()) {
+            out + IMAGES_MARKER + array.toString()
         } else {
             "__IMAGES__:" + array.toString()
         }
@@ -133,7 +162,7 @@ object ListRepository {
         parentId = parentId,
         title = title,
         iconName = iconName,
-        notes = serializeNotesAndImages(notes, images),
+        notes = serializeItemMetadata(notes, images, sublistStyle),
         targetDate = targetDate,
         targetDateMillis = targetDateMillis,
         isCompleted = isCompleted,
@@ -186,9 +215,9 @@ object ListRepository {
                 if (itemsResult.isSuccess) {
                     val dtoList = itemsResult.getOrNull().orEmpty()
                     val remoteItems = dtoList.map { dto ->
-                        val (cleanNotes, parsedImages) = parseNotesAndImages(dto.notes)
+                        val parsedMeta = parseItemMetadata(dto.notes)
                         val existing = _items.value.find { it.id == dto.id }
-                        val finalImages = (existing?.images.orEmpty() + parsedImages).distinct()
+                        val finalImages = (existing?.images.orEmpty() + parsedMeta.images).distinct()
                         ListItem(
                             id = dto.id,
                             userCode = dto.userCode,
@@ -196,7 +225,8 @@ object ListRepository {
                             parentId = dto.parentId,
                             title = dto.title,
                             iconName = dto.iconName,
-                            notes = cleanNotes,
+                            sublistStyle = parsedMeta.sublistStyle,
+                            notes = parsedMeta.notes,
                             images = finalImages,
                             targetDate = dto.targetDate,
                             targetDateMillis = dto.targetDateMillis,
@@ -275,10 +305,11 @@ object ListRepository {
                 for (i in 0 until array.length()) {
                     val obj = array.getJSONObject(i)
                     val rawNotes = if (obj.has("notes") && !obj.isNull("notes")) obj.getString("notes") else null
-                    val (cleanNotes, noteImages) = parseNotesAndImages(rawNotes)
+                    val parsedMeta = parseItemMetadata(rawNotes)
+                    val diskStyle = if (obj.optString("sublist_style", "") == "INLINE") SublistStyle.INLINE else parsedMeta.sublistStyle
                     val itemImgArray = obj.optJSONArray("images")
                     val diskImages = if (itemImgArray != null) (0 until itemImgArray.length()).map { itemImgArray.getString(it) } else emptyList()
-                    val allItemImages = (diskImages + noteImages).distinct()
+                    val allItemImages = (diskImages + parsedMeta.images).distinct()
 
                     loadedItems.add(
                         ListItem(
@@ -287,7 +318,8 @@ object ListRepository {
                             parentId = if (obj.has("parent_id") && !obj.isNull("parent_id")) obj.getString("parent_id") else null,
                             title = obj.getString("title"),
                             iconName = obj.optString("icon_name", "list"),
-                            notes = cleanNotes,
+                            sublistStyle = diskStyle,
+                            notes = parsedMeta.notes,
                             images = allItemImages,
                             targetDate = if (obj.has("target_date") && !obj.isNull("target_date")) obj.getString("target_date") else null,
                             targetDateMillis = if (obj.has("target_date_millis") && !obj.isNull("target_date_millis")) obj.getLong("target_date_millis") else null,
@@ -349,6 +381,7 @@ object ListRepository {
                             put("parent_id", item.parentId)
                             put("title", item.title)
                             put("icon_name", item.iconName)
+                            put("sublist_style", item.sublistStyle.name)
                             put("notes", item.notes)
                             put("target_date", item.targetDate)
                             put("target_date_millis", item.targetDateMillis)
@@ -924,17 +957,20 @@ object ListRepository {
         itemId: String,
         updatedTitle: String,
         updatedIconName: String,
-        subtaskTitles: List<String>
+        subtaskTitles: List<String>,
+        sublistStyle: SublistStyle? = null
     ) {
         val all = _items.value.toMutableList()
         val index = all.indexOfFirst { it.id == itemId }
         if (index == -1) return
         val current = all[index]
 
-        // 1. Update the item itself with new title and chosen icon
+        // 1. Update the item itself with new title, icon, and chosen sublist style
+        val resolvedStyle = sublistStyle ?: current.sublistStyle
         val updatedItem = current.copy(
             title = updatedTitle.trim(),
             iconName = updatedIconName,
+            sublistStyle = resolvedStyle,
             updatedAt = System.currentTimeMillis()
         )
         all[index] = updatedItem

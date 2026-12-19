@@ -37,6 +37,11 @@ data class TaskList(
     val images: List<String> = emptyList()
 )
 
+enum class SublistStyle {
+    PAGE,
+    INLINE
+}
+
 data class ListItem(
     val id: String = UUID.randomUUID().toString(),
     val userCode: String = "DEFAULT",
@@ -44,6 +49,7 @@ data class ListItem(
     val parentId: String? = null,
     val title: String,
     val iconName: String = "list",
+    val sublistStyle: SublistStyle = SublistStyle.PAGE,
     val notes: String? = null,
     val targetDate: String? = null,
     val targetDateMillis: Long? = null,

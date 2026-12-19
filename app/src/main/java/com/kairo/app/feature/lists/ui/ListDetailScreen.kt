@@ -1,6 +1,7 @@
 package com.kairo.app.feature.lists.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -106,6 +107,7 @@ import com.kairo.app.feature.lists.data.ListRepository
 import com.kairo.app.feature.lists.model.ListIconCatalog
 import com.kairo.app.feature.lists.model.ListIconDisplay
 import com.kairo.app.feature.lists.model.ListItem
+import com.kairo.app.feature.lists.model.SublistStyle
 import com.kairo.app.feature.lists.ui.AddMultipleItemsDialog
 import com.kairo.app.feature.lists.ui.AdjustParentListDialog
 import com.kairo.app.ui.components.AppHeader
@@ -245,13 +247,41 @@ fun ListDetailScreen(
     // Two sections: Active (expanded) and Completed (collapsed by default)
     var isCompletedSectionExpanded by remember { mutableStateOf(false) }
 
+    // Inline sublist expansion state
+    var expandedInlineIds by remember(listId) { mutableStateOf(emptySet<String>()) }
+    var expandedInlineCompletedIds by remember(listId) { mutableStateOf(emptySet<String>()) }
+
+    fun toggleInlineExpand(itemId: String) {
+        expandedInlineIds = if (expandedInlineIds.contains(itemId)) {
+            expandedInlineIds - itemId
+        } else {
+            expandedInlineIds + itemId
+        }
+    }
+
+    fun toggleInlineCompleted(parentId: String) {
+        expandedInlineCompletedIds = if (expandedInlineCompletedIds.contains(parentId)) {
+            expandedInlineCompletedIds - parentId
+        } else {
+            expandedInlineCompletedIds + parentId
+        }
+    }
+
+    fun toggleItemSublistStyle(item: ListItem) {
+        val nextStyle = if (item.sublistStyle == SublistStyle.INLINE) SublistStyle.PAGE else SublistStyle.INLINE
+        ListRepository.updateListItem(item.copy(sublistStyle = nextStyle))
+        if (nextStyle == SublistStyle.INLINE) {
+            expandedInlineIds = expandedInlineIds + item.id
+        }
+    }
+
     // Drag-to-reorder state for list items
     var draggingItemId by remember { mutableStateOf<String?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var localReorderItems by remember { mutableStateOf<List<ListItem>?>(null) }
 
     fun buildItemDragHandleModifier(item: ListItem, sectionItems: List<ListItem>): Modifier {
-        return Modifier.pointerInput(item.id) {
+        return Modifier.pointerInput(item.id, sectionItems.map { it.id }) {
             detectDragGestures(
                 onDragStart = {
                     draggingItemId = item.id
@@ -341,9 +371,42 @@ fun ListDetailScreen(
         }
     }
 
-    LaunchedEffect(isSelectionMode, scopedActiveItems, scopedCompletedItems) {
+    fun computeVisibleItemIds(): Set<String> {
+        val base = scopedActiveItems + scopedCompletedItems
+        if (searchQuery.isNotBlank()) return base.map { it.id }.toSet()
+
+        val childrenByParent = listItems.filter { it.parentId != null }.groupBy { it.parentId!! }
+        val result = linkedSetOf<String>()
+        val visited = hashSetOf<String>()
+
+        fun collect(nodes: List<ListItem>) {
+            for (node in nodes) {
+                if (!visited.add(node.id)) continue
+                result.add(node.id)
+                if (node.sublistStyle == SublistStyle.INLINE && expandedInlineIds.contains(node.id)) {
+                    val direct = childrenByParent[node.id].orEmpty()
+                    val active = direct.filter { !it.isCompleted }
+                    val completed = if (expandedInlineCompletedIds.contains(node.id)) {
+                        direct.filter { it.isCompleted }
+                    } else emptyList()
+                    collect(active + completed)
+                }
+            }
+        }
+        collect(base)
+        return result
+    }
+
+    LaunchedEffect(
+        isSelectionMode,
+        scopedActiveItems,
+        scopedCompletedItems,
+        expandedInlineIds,
+        expandedInlineCompletedIds,
+        listItems
+    ) {
         if (isSelectionMode) {
-            val visibleIds = (scopedActiveItems + scopedCompletedItems).map { it.id }.toSet()
+            val visibleIds = computeVisibleItemIds()
             val pruned = selectedItemIds.intersect(visibleIds)
             if (pruned != selectedItemIds) {
                 selectedItemIds = pruned
@@ -417,7 +480,7 @@ fun ListDetailScreen(
                                     )
                                 }
 
-                                val visibleItemIds = (scopedActiveItems + scopedCompletedItems).map { it.id }.toSet()
+                                val visibleItemIds = computeVisibleItemIds()
                                 val allVisibleSelected = visibleItemIds.isNotEmpty() && visibleItemIds.all { selectedItemIds.contains(it) }
                                 TextButton(onClick = {
                                     selectedItemIds = if (allVisibleSelected) {
@@ -874,112 +937,78 @@ fun ListDetailScreen(
                         }
                     }
                 } else {
-                    itemsIndexed(displayActiveItems, key = { _, item -> item.id }) { index, item ->
-                        val isBeingDragged = (item.id == draggingItemId)
-                        val childSubtasks = listItems.filter { it.parentId == item.id }
-                        val hasSubtasks = childSubtasks.isNotEmpty()
-                        val descendantItems = remember(item.id, listItems, hasSubtasks) {
-                            if (!hasSubtasks) emptyList()
-                            else {
-                                val descIds = ListRepository.getDescendantIds(item.id, listItems)
-                                listItems.filter { descIds.contains(it.id) }
-                            }
-                        }
-                        val completedSubtasks = descendantItems.count { it.isCompleted }
-                        val breadcrumbPath = if (searchQuery.isNotBlank()) {
-                            ListRepository.getBreadcrumbPath(item.id, listItems, currentList.name)
-                        } else null
-
-                        if (hasSubtasks) {
-                            ParentListItemCard(
-                                item = item,
-                                completedSubtasks = completedSubtasks,
-                                totalSubtasks = descendantItems.size,
-                                directSubtasksCount = childSubtasks.size,
-                                breadcrumbPath = breadcrumbPath,
-                                isBeingDragged = isBeingDragged,
-                                dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
-                                dragHandleModifier = buildItemDragHandleModifier(item, displayActiveItems),
-                                isSelectionMode = isSelectionMode,
-                                isSelected = selectedItemIds.contains(item.id),
-                                onToggleSelect = {
-                                    selectedItemIds = if (selectedItemIds.contains(item.id)) selectedItemIds - item.id else selectedItemIds + item.id
-                                },
-                                onToggleCompleted = { ListRepository.toggleItemCompleted(it) },
-                                onDrillDown = {
-                                    if (draggingItemId == null) {
-                                        if (searchQuery.isNotBlank()) {
-                                            val ancestors = ListRepository.getAncestorItems(item.id, listItems)
-                                            breadcrumbStack.clear()
-                                            breadcrumbStack.addAll(ancestors)
-                                            breadcrumbStack.add(item)
-                                            searchQuery = ""
-                                            isSearchActive = false
-                                        } else {
-                                            breadcrumbStack.add(item)
-                                        }
-                                    }
-                                },
-                                onNavigateToLocation = {
-                                    val ancestors = ListRepository.getAncestorItems(item.id, listItems)
-                                    breadcrumbStack.clear()
-                                    breadcrumbStack.addAll(ancestors)
-                                    breadcrumbStack.add(item)
-                                    searchQuery = ""
-                                    isSearchActive = false
-                                },
-                                onShowDetails = {
-                                    if (draggingItemId == null) {
-                                        selectedItemForDetails = item
-                                    }
-                                },
-                                onAddSubtask = { parentId ->
-                                    val target = listItems.find { it.id == parentId } ?: item
-                                    targetParentForMultiAdd = target
-                                    showMultiAddDialog = true
-                                },
-                                onAdjustParent = { selectedItemForAdjustParent = it },
-                                onEdit = { selectedItemForEdit = it },
-                                onDelete = { selectedItemForDelete = it },
-                                modifier = Modifier.animateItem()
-                            )
-                        } else {
-                            LeafListItemCard(
-                                item = item,
-                                breadcrumbPath = breadcrumbPath,
-                                isBeingDragged = isBeingDragged,
-                                dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
-                                dragHandleModifier = buildItemDragHandleModifier(item, displayActiveItems),
-                                isSelectionMode = isSelectionMode,
-                                isSelected = selectedItemIds.contains(item.id),
-                                onToggleSelect = {
-                                    selectedItemIds = if (selectedItemIds.contains(item.id)) selectedItemIds - item.id else selectedItemIds + item.id
-                                },
-                                onToggleCompleted = { ListRepository.toggleItemCompleted(it) },
-                                onNavigateToLocation = if (searchQuery.isNotBlank()) {
-                                    {
-                                        val ancestors = ListRepository.getAncestorItems(item.id, listItems)
+                    itemsIndexed(displayActiveItems, key = { _, item -> item.id }) { _, item ->
+                        ListItemNodeRow(
+                            item = item,
+                            listName = currentList.name,
+                            allListItems = listItems,
+                            siblingItems = displayActiveItems,
+                            searchQuery = searchQuery,
+                            draggingItemId = draggingItemId,
+                            dragOffsetY = dragOffsetY,
+                            localReorderItems = localReorderItems,
+                            isSelectionMode = isSelectionMode,
+                            selectedItemIds = selectedItemIds,
+                            expandedInlineIds = expandedInlineIds,
+                            expandedInlineCompletedIds = expandedInlineCompletedIds,
+                            buildDragHandleModifier = { itm, sec -> buildItemDragHandleModifier(itm, sec) },
+                            onToggleSelect = { id ->
+                                selectedItemIds = if (selectedItemIds.contains(id)) selectedItemIds - id else selectedItemIds + id
+                            },
+                            onToggleInlineExpand = ::toggleInlineExpand,
+                            onToggleInlineCompleted = ::toggleInlineCompleted,
+                            onToggleSublistStyle = ::toggleItemSublistStyle,
+                            onQuickAddChild = { parentId, title ->
+                                ListRepository.addListItem(
+                                    listId = currentList.id,
+                                    title = title,
+                                    parentId = parentId
+                                )
+                            },
+                            onToggleCompleted = { ListRepository.toggleItemCompleted(it) },
+                            onDrillDown = { target ->
+                                if (draggingItemId == null) {
+                                    if (searchQuery.isNotBlank()) {
+                                        val ancestors = ListRepository.getAncestorItems(target.id, listItems)
                                         breadcrumbStack.clear()
                                         breadcrumbStack.addAll(ancestors)
+                                        breadcrumbStack.add(target)
                                         searchQuery = ""
                                         isSearchActive = false
+                                    } else {
+                                        breadcrumbStack.add(target)
                                     }
-                                } else null,
-                                onShowDetails = {
-                                    if (draggingItemId == null) {
-                                        selectedItemForDetails = item
-                                    }
-                                },
-                                onAddSubtask = { parentId ->
-                                    val target = listItems.find { it.id == parentId } ?: item
-                                    leafItemForAddSubtasks = target
-                                },
-                                onAdjustParent = { selectedItemForAdjustParent = it },
-                                onEdit = { selectedItemForEdit = it },
-                                onDelete = { selectedItemForDelete = it },
-                                modifier = Modifier.animateItem()
-                            )
-                        }
+                                }
+                            },
+                            onNavigateToLocation = { target, includeSelfInBreadcrumbs ->
+                                val ancestors = ListRepository.getAncestorItems(target.id, listItems)
+                                breadcrumbStack.clear()
+                                breadcrumbStack.addAll(ancestors)
+                                if (includeSelfInBreadcrumbs) {
+                                    breadcrumbStack.add(target)
+                                }
+                                searchQuery = ""
+                                isSearchActive = false
+                            },
+                            onShowDetails = { target ->
+                                if (draggingItemId == null) {
+                                    selectedItemForDetails = target
+                                }
+                            },
+                            onAddSubtaskToParent = { parentId ->
+                                val target = listItems.find { it.id == parentId } ?: item
+                                targetParentForMultiAdd = target
+                                showMultiAddDialog = true
+                            },
+                            onAddSubtaskToLeaf = { parentId ->
+                                val target = listItems.find { it.id == parentId } ?: item
+                                leafItemForAddSubtasks = target
+                            },
+                            onAdjustParent = { selectedItemForAdjustParent = it },
+                            onEdit = { selectedItemForEdit = it },
+                            onDelete = { selectedItemForDelete = it },
+                            modifier = Modifier.animateItem()
+                        )
                     }
 
                     // 5. COMPLETED ITEMS SECTION (Collapsed by default)
@@ -1042,112 +1071,78 @@ fun ListDetailScreen(
                         }
 
                         if (shouldExpandCompleted) {
-                            itemsIndexed(displayCompletedItems, key = { _, completedItem -> completedItem.id }) { index, completedItem ->
-                                val isBeingDragged = (completedItem.id == draggingItemId)
-                                val childSubtasks = listItems.filter { it.parentId == completedItem.id }
-                                val hasSubtasks = childSubtasks.isNotEmpty()
-                                val descendantItems = remember(completedItem.id, listItems, hasSubtasks) {
-                                    if (!hasSubtasks) emptyList()
-                                    else {
-                                        val descIds = ListRepository.getDescendantIds(completedItem.id, listItems)
-                                        listItems.filter { descIds.contains(it.id) }
-                                    }
-                                }
-                                val completedCount = descendantItems.count { it.isCompleted }
-                                val breadcrumbPath = if (searchQuery.isNotBlank()) {
-                                    ListRepository.getBreadcrumbPath(completedItem.id, listItems, currentList.name)
-                                } else null
-
-                                if (hasSubtasks) {
-                                    ParentListItemCard(
-                                        item = completedItem,
-                                        completedSubtasks = completedCount,
-                                        totalSubtasks = descendantItems.size,
-                                        directSubtasksCount = childSubtasks.size,
-                                        breadcrumbPath = breadcrumbPath,
-                                        isBeingDragged = isBeingDragged,
-                                        dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
-                                        dragHandleModifier = buildItemDragHandleModifier(completedItem, displayCompletedItems),
-                                        isSelectionMode = isSelectionMode,
-                                        isSelected = selectedItemIds.contains(completedItem.id),
-                                        onToggleSelect = {
-                                            selectedItemIds = if (selectedItemIds.contains(completedItem.id)) selectedItemIds - completedItem.id else selectedItemIds + completedItem.id
-                                        },
-                                        onToggleCompleted = { ListRepository.toggleItemCompleted(it) },
-                                        onDrillDown = {
-                                            if (draggingItemId == null) {
-                                                if (searchQuery.isNotBlank()) {
-                                                    val ancestors = ListRepository.getAncestorItems(completedItem.id, listItems)
-                                                    breadcrumbStack.clear()
-                                                    breadcrumbStack.addAll(ancestors)
-                                                    breadcrumbStack.add(completedItem)
-                                                    searchQuery = ""
-                                                    isSearchActive = false
-                                                } else {
-                                                    breadcrumbStack.add(completedItem)
-                                                }
-                                            }
-                                        },
-                                        onNavigateToLocation = {
-                                            val ancestors = ListRepository.getAncestorItems(completedItem.id, listItems)
-                                            breadcrumbStack.clear()
-                                            breadcrumbStack.addAll(ancestors)
-                                            breadcrumbStack.add(completedItem)
-                                            searchQuery = ""
-                                            isSearchActive = false
-                                        },
-                                        onShowDetails = {
-                                            if (draggingItemId == null) {
-                                                selectedItemForDetails = completedItem
-                                            }
-                                        },
-                                        onAddSubtask = { parentId ->
-                                            val target = listItems.find { it.id == parentId } ?: completedItem
-                                            targetParentForMultiAdd = target
-                                            showMultiAddDialog = true
-                                        },
-                                        onAdjustParent = { selectedItemForAdjustParent = it },
-                                        onEdit = { selectedItemForEdit = it },
-                                        onDelete = { selectedItemForDelete = it },
-                                        modifier = Modifier.animateItem()
-                                    )
-                                } else {
-                                    LeafListItemCard(
-                                        item = completedItem,
-                                        breadcrumbPath = breadcrumbPath,
-                                        isBeingDragged = isBeingDragged,
-                                        dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
-                                        dragHandleModifier = buildItemDragHandleModifier(completedItem, displayCompletedItems),
-                                        isSelectionMode = isSelectionMode,
-                                        isSelected = selectedItemIds.contains(completedItem.id),
-                                        onToggleSelect = {
-                                            selectedItemIds = if (selectedItemIds.contains(completedItem.id)) selectedItemIds - completedItem.id else selectedItemIds + completedItem.id
-                                        },
-                                        onToggleCompleted = { ListRepository.toggleItemCompleted(it) },
-                                        onNavigateToLocation = if (searchQuery.isNotBlank()) {
-                                            {
-                                                val ancestors = ListRepository.getAncestorItems(completedItem.id, listItems)
+                            itemsIndexed(displayCompletedItems, key = { _, completedItem -> completedItem.id }) { _, completedItem ->
+                                ListItemNodeRow(
+                                    item = completedItem,
+                                    listName = currentList.name,
+                                    allListItems = listItems,
+                                    siblingItems = displayCompletedItems,
+                                    searchQuery = searchQuery,
+                                    draggingItemId = draggingItemId,
+                                    dragOffsetY = dragOffsetY,
+                                    localReorderItems = localReorderItems,
+                                    isSelectionMode = isSelectionMode,
+                                    selectedItemIds = selectedItemIds,
+                                    expandedInlineIds = expandedInlineIds,
+                                    expandedInlineCompletedIds = expandedInlineCompletedIds,
+                                    buildDragHandleModifier = { itm, sec -> buildItemDragHandleModifier(itm, sec) },
+                                    onToggleSelect = { id ->
+                                        selectedItemIds = if (selectedItemIds.contains(id)) selectedItemIds - id else selectedItemIds + id
+                                    },
+                                    onToggleInlineExpand = ::toggleInlineExpand,
+                                    onToggleInlineCompleted = ::toggleInlineCompleted,
+                                    onToggleSublistStyle = ::toggleItemSublistStyle,
+                                    onQuickAddChild = { parentId, title ->
+                                        ListRepository.addListItem(
+                                            listId = currentList.id,
+                                            title = title,
+                                            parentId = parentId
+                                        )
+                                    },
+                                    onToggleCompleted = { ListRepository.toggleItemCompleted(it) },
+                                    onDrillDown = { target ->
+                                        if (draggingItemId == null) {
+                                            if (searchQuery.isNotBlank()) {
+                                                val ancestors = ListRepository.getAncestorItems(target.id, listItems)
                                                 breadcrumbStack.clear()
                                                 breadcrumbStack.addAll(ancestors)
+                                                breadcrumbStack.add(target)
                                                 searchQuery = ""
                                                 isSearchActive = false
+                                            } else {
+                                                breadcrumbStack.add(target)
                                             }
-                                        } else null,
-                                        onShowDetails = {
-                                            if (draggingItemId == null) {
-                                                selectedItemForDetails = completedItem
-                                            }
-                                        },
-                                        onAddSubtask = { parentId ->
-                                            val target = listItems.find { it.id == parentId } ?: completedItem
-                                            leafItemForAddSubtasks = target
-                                        },
-                                        onAdjustParent = { selectedItemForAdjustParent = it },
-                                        onEdit = { selectedItemForEdit = it },
-                                        onDelete = { selectedItemForDelete = it },
-                                        modifier = Modifier.animateItem()
-                                    )
-                                }
+                                        }
+                                    },
+                                    onNavigateToLocation = { target, includeSelfInBreadcrumbs ->
+                                        val ancestors = ListRepository.getAncestorItems(target.id, listItems)
+                                        breadcrumbStack.clear()
+                                        breadcrumbStack.addAll(ancestors)
+                                        if (includeSelfInBreadcrumbs) {
+                                            breadcrumbStack.add(target)
+                                        }
+                                        searchQuery = ""
+                                        isSearchActive = false
+                                    },
+                                    onShowDetails = { target ->
+                                        if (draggingItemId == null) {
+                                            selectedItemForDetails = target
+                                        }
+                                    },
+                                    onAddSubtaskToParent = { parentId ->
+                                        val target = listItems.find { it.id == parentId } ?: completedItem
+                                        targetParentForMultiAdd = target
+                                        showMultiAddDialog = true
+                                    },
+                                    onAddSubtaskToLeaf = { parentId ->
+                                        val target = listItems.find { it.id == parentId } ?: completedItem
+                                        leafItemForAddSubtasks = target
+                                    },
+                                    onAdjustParent = { selectedItemForAdjustParent = it },
+                                    onEdit = { selectedItemForEdit = it },
+                                    onDelete = { selectedItemForDelete = it },
+                                    modifier = Modifier.animateItem()
+                                )
                             }
                         }
                     }
@@ -1553,16 +1548,20 @@ if (showDeleteConfirmDialog) {
             item = itemToEdit,
             hasSubtasks = hasSubtasks,
             onDismiss = { selectedItemForEdit = null },
-            onConfirm = { updatedTitle, updatedIconName, updatedNotes, updatedTargetDate, updatedTargetDateMillis ->
+            onConfirm = { updatedTitle, updatedIconName, updatedNotes, updatedTargetDate, updatedTargetDateMillis, updatedSublistStyle ->
                 ListRepository.updateListItem(
                     itemToEdit.copy(
                         title = updatedTitle,
                         iconName = updatedIconName,
                         notes = updatedNotes,
                         targetDate = updatedTargetDate,
-                        targetDateMillis = updatedTargetDateMillis
+                        targetDateMillis = updatedTargetDateMillis,
+                        sublistStyle = updatedSublistStyle
                     )
                 )
+                if (updatedSublistStyle == SublistStyle.INLINE) {
+                    expandedInlineIds = expandedInlineIds + itemToEdit.id
+                }
                 selectedItemForEdit = null
             }
         )
@@ -1711,13 +1710,17 @@ if (showDeleteConfirmDialog) {
         AddSubtasksToLeafDialog(
             leafItem = targetLeaf,
             onDismiss = { leafItemForAddSubtasks = null },
-            onConfirm = { updatedTitle, updatedIconName, subtasks ->
+            onConfirm = { updatedTitle, updatedIconName, subtasks, sublistStyle ->
                 ListRepository.convertLeafToParentWithSubtasks(
                     itemId = targetLeaf.id,
                     updatedTitle = updatedTitle,
                     updatedIconName = updatedIconName,
-                    subtaskTitles = subtasks
+                    subtaskTitles = subtasks,
+                    sublistStyle = sublistStyle
                 )
+                if (sublistStyle == SublistStyle.INLINE) {
+                    expandedInlineIds = expandedInlineIds + targetLeaf.id
+                }
                 leafItemForAddSubtasks = null
                 Toast.makeText(context, "Added ${subtasks.size} subtask(s)", Toast.LENGTH_SHORT).show()
             }
@@ -1879,6 +1882,10 @@ private fun ParentListItemCard(
     isSelectionMode: Boolean = false,
     isSelected: Boolean = false,
     onToggleSelect: () -> Unit = {},
+    isExpanded: Boolean = false,
+    onToggleExpand: (() -> Unit)? = null,
+    onToggleSublistStyle: ((ListItem) -> Unit)? = null,
+    inlineContent: (@Composable () -> Unit)? = null,
     onToggleCompleted: (id: String) -> Unit,
     onDrillDown: () -> Unit,
     onNavigateToLocation: (() -> Unit)? = null,
@@ -1890,6 +1897,7 @@ private fun ParentListItemCard(
     modifier: Modifier = Modifier
 ) {
     var itemMenuExpanded by remember { mutableStateOf(false) }
+    val isInlineStyle = item.sublistStyle == SublistStyle.INLINE
     val percentage = if (totalSubtasks > 0) (completedSubtasks * 100) / totalSubtasks else 0
     val progressFloat = if (totalSubtasks > 0) completedSubtasks.toFloat() / totalSubtasks.toFloat() else 0f
 
@@ -1915,10 +1923,16 @@ private fun ParentListItemCard(
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = {
                 if (!isBeingDragged) {
-                    if (isSelectionMode) onToggleSelect() else (onNavigateToLocation?.invoke() ?: onDrillDown())
+                    when {
+                        isSelectionMode -> onToggleSelect()
+                        onNavigateToLocation != null -> onNavigateToLocation()
+                        isInlineStyle && onToggleExpand != null -> onToggleExpand()
+                        else -> onDrillDown()
+                    }
                 }
             })
     ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2008,11 +2022,31 @@ private fun ParentListItemCard(
                         }
 
                         Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "$completedSubtasks/$totalSubtasks completed",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "$completedSubtasks/$totalSubtasks completed",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (isInlineStyle) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = KairoPrimary.copy(alpha = 0.14f),
+                                    border = BorderStroke(0.5.dp, KairoPrimary.copy(alpha = 0.3f))
+                                ) {
+                                    Text(
+                                        text = "Inline",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = KairoPrimary,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.width(8.dp))
@@ -2038,8 +2072,28 @@ private fun ParentListItemCard(
 
             Spacer(modifier = Modifier.width(6.dp))
 
-            // Copy + 3-dots Menu for Parent Subtask Card on the far right
+            // Inline chevron + Copy + 3-dots Menu for Parent Subtask Card on the far right
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (isInlineStyle && breadcrumbPath.isNullOrEmpty() && onToggleExpand != null) {
+                    val inlineChevronRotation by animateFloatAsState(
+                        targetValue = if (isExpanded) 180f else 0f,
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        label = "inline_chevron_${item.id}"
+                    )
+                    IconButton(
+                        onClick = onToggleExpand,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ExpandMore,
+                            contentDescription = if (isExpanded) "Collapse inline items" else "Expand inline items",
+                            tint = if (isExpanded) KairoPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .rotate(inlineChevronRotation)
+                        )
+                    }
+                }
                 com.kairo.app.ui.components.CopyIconButton(
                     textToCopy = item.title,
                     contentDescription = "Copy item title",
@@ -2100,6 +2154,27 @@ private fun ParentListItemCard(
                         }
                     )
 
+                    if (onToggleSublistStyle != null) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (isInlineStyle) "Switch to Page View" else "Switch to Inline Expand"
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isInlineStyle) Icons.Default.ChevronRight else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    tint = KairoPrimary
+                                )
+                            },
+                            onClick = {
+                                itemMenuExpanded = false
+                                onToggleSublistStyle(item)
+                            }
+                        )
+                    }
+
                     HorizontalDivider(color = KairoOutlineVariant.copy(alpha = 0.2f))
 
                     DropdownMenuItem(
@@ -2113,6 +2188,21 @@ private fun ParentListItemCard(
                 }
                 }
             }
+        }
+
+        AnimatedVisibility(
+            visible = isInlineStyle && isExpanded && breadcrumbPath.isNullOrEmpty() && inlineContent != null
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 10.dp, bottom = 10.dp)
+            ) {
+                HorizontalDivider(color = KairoOutlineVariant.copy(alpha = 0.2f))
+                Spacer(modifier = Modifier.height(10.dp))
+                inlineContent?.invoke()
+            }
+        }
         }
     }
 }
@@ -2343,6 +2433,404 @@ private fun LeafListItemCard(
                         }
                     )
                 }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListItemNodeRow(
+    item: ListItem,
+    listName: String,
+    allListItems: List<ListItem>,
+    siblingItems: List<ListItem>,
+    searchQuery: String,
+    draggingItemId: String?,
+    dragOffsetY: Float,
+    localReorderItems: List<ListItem>?,
+    isSelectionMode: Boolean,
+    selectedItemIds: Set<String>,
+    expandedInlineIds: Set<String>,
+    expandedInlineCompletedIds: Set<String>,
+    buildDragHandleModifier: (ListItem, List<ListItem>) -> Modifier,
+    onToggleSelect: (String) -> Unit,
+    onToggleInlineExpand: (String) -> Unit,
+    onToggleInlineCompleted: (String) -> Unit,
+    onToggleSublistStyle: (ListItem) -> Unit,
+    onQuickAddChild: (parentId: String, title: String) -> Unit,
+    onToggleCompleted: (String) -> Unit,
+    onDrillDown: (ListItem) -> Unit,
+    onNavigateToLocation: (item: ListItem, includeSelfInBreadcrumbs: Boolean) -> Unit,
+    onShowDetails: (ListItem) -> Unit,
+    onAddSubtaskToParent: (parentId: String) -> Unit,
+    onAddSubtaskToLeaf: (parentId: String) -> Unit,
+    onAdjustParent: (ListItem) -> Unit,
+    onEdit: (ListItem) -> Unit,
+    onDelete: (ListItem) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isBeingDragged = (item.id == draggingItemId)
+    val childSubtasks = remember(item.id, allListItems) {
+        allListItems.filter { it.parentId == item.id }
+    }
+    val hasSubtasks = childSubtasks.isNotEmpty()
+    val descendantItems = remember(item.id, allListItems, hasSubtasks) {
+        if (!hasSubtasks) emptyList()
+        else {
+            val descIds = ListRepository.getDescendantIds(item.id, allListItems)
+            allListItems.filter { descIds.contains(it.id) }
+        }
+    }
+    val completedSubtasks = descendantItems.count { it.isCompleted }
+    val breadcrumbPath = if (searchQuery.isNotBlank()) {
+        ListRepository.getBreadcrumbPath(item.id, allListItems, listName)
+    } else null
+
+    if (hasSubtasks) {
+        val isExpanded = expandedInlineIds.contains(item.id)
+        ParentListItemCard(
+            item = item,
+            completedSubtasks = completedSubtasks,
+            totalSubtasks = descendantItems.size,
+            directSubtasksCount = childSubtasks.size,
+            breadcrumbPath = breadcrumbPath,
+            isBeingDragged = isBeingDragged,
+            dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
+            dragHandleModifier = buildDragHandleModifier(item, siblingItems),
+            isSelectionMode = isSelectionMode,
+            isSelected = selectedItemIds.contains(item.id),
+            onToggleSelect = { onToggleSelect(item.id) },
+            isExpanded = isExpanded,
+            onToggleExpand = { onToggleInlineExpand(item.id) },
+            onToggleSublistStyle = onToggleSublistStyle,
+            inlineContent = if (item.sublistStyle == SublistStyle.INLINE && isExpanded && breadcrumbPath.isNullOrEmpty()) {
+                {
+                    InlineSublistBranch(
+                        parentItem = item,
+                        listName = listName,
+                        allListItems = allListItems,
+                        draggingItemId = draggingItemId,
+                        dragOffsetY = dragOffsetY,
+                        localReorderItems = localReorderItems,
+                        isSelectionMode = isSelectionMode,
+                        selectedItemIds = selectedItemIds,
+                        expandedInlineIds = expandedInlineIds,
+                        expandedInlineCompletedIds = expandedInlineCompletedIds,
+                        buildDragHandleModifier = buildDragHandleModifier,
+                        onToggleSelect = onToggleSelect,
+                        onToggleInlineExpand = onToggleInlineExpand,
+                        onToggleInlineCompleted = onToggleInlineCompleted,
+                        onToggleSublistStyle = onToggleSublistStyle,
+                        onQuickAddChild = onQuickAddChild,
+                        onToggleCompleted = onToggleCompleted,
+                        onDrillDown = onDrillDown,
+                        onNavigateToLocation = onNavigateToLocation,
+                        onShowDetails = onShowDetails,
+                        onAddSubtaskToParent = onAddSubtaskToParent,
+                        onAddSubtaskToLeaf = onAddSubtaskToLeaf,
+                        onAdjustParent = onAdjustParent,
+                        onEdit = onEdit,
+                        onDelete = onDelete
+                    )
+                }
+            } else null,
+            onToggleCompleted = onToggleCompleted,
+            onDrillDown = { onDrillDown(item) },
+            onNavigateToLocation = if (breadcrumbPath != null) {
+                { onNavigateToLocation(item, true) }
+            } else null,
+            onShowDetails = { onShowDetails(item) },
+            onAddSubtask = onAddSubtaskToParent,
+            onAdjustParent = onAdjustParent,
+            onEdit = onEdit,
+            onDelete = onDelete,
+            modifier = modifier
+        )
+    } else {
+        LeafListItemCard(
+            item = item,
+            breadcrumbPath = breadcrumbPath,
+            isBeingDragged = isBeingDragged,
+            dragOffsetY = if (isBeingDragged) dragOffsetY else 0f,
+            dragHandleModifier = buildDragHandleModifier(item, siblingItems),
+            isSelectionMode = isSelectionMode,
+            isSelected = selectedItemIds.contains(item.id),
+            onToggleSelect = { onToggleSelect(item.id) },
+            onToggleCompleted = onToggleCompleted,
+            onNavigateToLocation = if (breadcrumbPath != null) {
+                { onNavigateToLocation(item, false) }
+            } else null,
+            onShowDetails = { onShowDetails(item) },
+            onAddSubtask = onAddSubtaskToLeaf,
+            onAdjustParent = onAdjustParent,
+            onEdit = onEdit,
+            onDelete = onDelete,
+            modifier = modifier
+        )
+    }
+}
+
+@Composable
+private fun InlineSublistBranch(
+    parentItem: ListItem,
+    listName: String,
+    allListItems: List<ListItem>,
+    draggingItemId: String?,
+    dragOffsetY: Float,
+    localReorderItems: List<ListItem>?,
+    isSelectionMode: Boolean,
+    selectedItemIds: Set<String>,
+    expandedInlineIds: Set<String>,
+    expandedInlineCompletedIds: Set<String>,
+    buildDragHandleModifier: (ListItem, List<ListItem>) -> Modifier,
+    onToggleSelect: (String) -> Unit,
+    onToggleInlineExpand: (String) -> Unit,
+    onToggleInlineCompleted: (String) -> Unit,
+    onToggleSublistStyle: (ListItem) -> Unit,
+    onQuickAddChild: (parentId: String, title: String) -> Unit,
+    onToggleCompleted: (String) -> Unit,
+    onDrillDown: (ListItem) -> Unit,
+    onNavigateToLocation: (item: ListItem, includeSelfInBreadcrumbs: Boolean) -> Unit,
+    onShowDetails: (ListItem) -> Unit,
+    onAddSubtaskToParent: (parentId: String) -> Unit,
+    onAddSubtaskToLeaf: (parentId: String) -> Unit,
+    onAdjustParent: (ListItem) -> Unit,
+    onEdit: (ListItem) -> Unit,
+    onDelete: (ListItem) -> Unit
+) {
+    var quickTitle by remember(parentItem.id) { mutableStateOf("") }
+
+    val directChildren = remember(parentItem.id, allListItems) {
+        allListItems.filter { it.parentId == parentItem.id }
+    }
+    val activeChildren = remember(directChildren, allListItems) {
+        val (parents, leaves) = directChildren
+            .filter { !it.isCompleted }
+            .partition { ch -> allListItems.any { it.parentId == ch.id } }
+        parents.sortedBy { it.position } + leaves.sortedBy { it.position }
+    }
+    val completedChildren = remember(directChildren, allListItems) {
+        val (parents, leaves) = directChildren
+            .filter { it.isCompleted }
+            .partition { ch -> allListItems.any { it.parentId == ch.id } }
+        parents.sortedBy { it.position } + leaves.sortedBy { it.position }
+    }
+
+    val displayActiveChildren = if (draggingItemId != null && activeChildren.any { it.id == draggingItemId }) {
+        localReorderItems ?: activeChildren
+    } else {
+        activeChildren
+    }
+    val displayCompletedChildren = if (draggingItemId != null && completedChildren.any { it.id == draggingItemId }) {
+        localReorderItems ?: completedChildren
+    } else {
+        completedChildren
+    }
+
+    fun submitQuickAdd() {
+        val clean = quickTitle.trim()
+        if (clean.isNotBlank()) {
+            onQuickAddChild(parentItem.id, clean)
+            quickTitle = ""
+        }
+    }
+
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .width(2.dp)
+                .height(36.dp)
+                .clip(RoundedCornerShape(1.dp))
+                .background(KairoPrimary.copy(alpha = 0.4f))
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OutlinedTextField(
+                    value = quickTitle,
+                    onValueChange = { quickTitle = it },
+                    placeholder = {
+                        Text(
+                            text = "Add subtask under \"${parentItem.title}\"...",
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    keyboardOptions = KeyboardOptions.Default.copy(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submitQuickAdd() }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = KairoPrimary,
+                        unfocusedBorderColor = KairoOutlineVariant.copy(alpha = 0.25f),
+                        cursorColor = KairoPrimary,
+                        unfocusedContainerColor = KairoSurfaceContainerLow,
+                        focusedContainerColor = KairoSurfaceContainerLow
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+
+                Surface(
+                    onClick = { submitQuickAdd() },
+                    enabled = quickTitle.isNotBlank(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (quickTitle.isNotBlank()) KairoPrimary else KairoSurfaceContainerLow,
+                    border = BorderStroke(
+                        1.dp,
+                        if (quickTitle.isNotBlank()) KairoPrimary else KairoOutlineVariant.copy(alpha = 0.25f)
+                    ),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Add subtask",
+                            tint = if (quickTitle.isNotBlank()) Color(0xFF1E1F26) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (displayActiveChildren.isEmpty() && displayCompletedChildren.isEmpty()) {
+                Text(
+                    text = "No subtasks yet",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            } else {
+                displayActiveChildren.forEach { child ->
+                    ListItemNodeRow(
+                        item = child,
+                        listName = listName,
+                        allListItems = allListItems,
+                        siblingItems = displayActiveChildren,
+                        searchQuery = "",
+                        draggingItemId = draggingItemId,
+                        dragOffsetY = dragOffsetY,
+                        localReorderItems = localReorderItems,
+                        isSelectionMode = isSelectionMode,
+                        selectedItemIds = selectedItemIds,
+                        expandedInlineIds = expandedInlineIds,
+                        expandedInlineCompletedIds = expandedInlineCompletedIds,
+                        buildDragHandleModifier = buildDragHandleModifier,
+                        onToggleSelect = onToggleSelect,
+                        onToggleInlineExpand = onToggleInlineExpand,
+                        onToggleInlineCompleted = onToggleInlineCompleted,
+                        onToggleSublistStyle = onToggleSublistStyle,
+                        onQuickAddChild = onQuickAddChild,
+                        onToggleCompleted = onToggleCompleted,
+                        onDrillDown = onDrillDown,
+                        onNavigateToLocation = onNavigateToLocation,
+                        onShowDetails = onShowDetails,
+                        onAddSubtaskToParent = onAddSubtaskToParent,
+                        onAddSubtaskToLeaf = onAddSubtaskToLeaf,
+                        onAdjustParent = onAdjustParent,
+                        onEdit = onEdit,
+                        onDelete = onDelete
+                    )
+                }
+
+                if (displayCompletedChildren.isNotEmpty()) {
+                    val isInlineCompExpanded = expandedInlineCompletedIds.contains(parentItem.id)
+                    val compChevronRot by animateFloatAsState(
+                        targetValue = if (isInlineCompExpanded) 180f else 0f,
+                        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        label = "inline_comp_${parentItem.id}"
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = KairoSurfaceContainerLow,
+                        border = BorderStroke(1.dp, KairoOutlineVariant.copy(alpha = 0.16f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { onToggleInlineCompleted(parentItem.id) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CheckCircle,
+                                    contentDescription = null,
+                                    tint = Color(0xFF10B981),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Completed (${displayCompletedChildren.size})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ExpandMore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .rotate(compChevronRot)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = isInlineCompExpanded) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            displayCompletedChildren.forEach { child ->
+                                ListItemNodeRow(
+                                    item = child,
+                                    listName = listName,
+                                    allListItems = allListItems,
+                                    siblingItems = displayCompletedChildren,
+                                    searchQuery = "",
+                                    draggingItemId = draggingItemId,
+                                    dragOffsetY = dragOffsetY,
+                                    localReorderItems = localReorderItems,
+                                    isSelectionMode = isSelectionMode,
+                                    selectedItemIds = selectedItemIds,
+                                    expandedInlineIds = expandedInlineIds,
+                                    expandedInlineCompletedIds = expandedInlineCompletedIds,
+                                    buildDragHandleModifier = buildDragHandleModifier,
+                                    onToggleSelect = onToggleSelect,
+                                    onToggleInlineExpand = onToggleInlineExpand,
+                                    onToggleInlineCompleted = onToggleInlineCompleted,
+                                    onToggleSublistStyle = onToggleSublistStyle,
+                                    onQuickAddChild = onQuickAddChild,
+                                    onToggleCompleted = onToggleCompleted,
+                                    onDrillDown = onDrillDown,
+                                    onNavigateToLocation = onNavigateToLocation,
+                                    onShowDetails = onShowDetails,
+                                    onAddSubtaskToParent = onAddSubtaskToParent,
+                                    onAddSubtaskToLeaf = onAddSubtaskToLeaf,
+                                    onAdjustParent = onAdjustParent,
+                                    onEdit = onEdit,
+                                    onDelete = onDelete
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

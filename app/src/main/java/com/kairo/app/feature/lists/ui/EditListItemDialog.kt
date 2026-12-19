@@ -15,8 +15,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddReaction
 import androidx.compose.material.icons.filled.Close
@@ -49,6 +51,7 @@ import androidx.compose.ui.window.Dialog
 import com.kairo.app.feature.lists.model.ListIconCatalog
 import com.kairo.app.feature.lists.model.ListIconDisplay
 import com.kairo.app.feature.lists.model.ListItem
+import com.kairo.app.feature.lists.model.SublistStyle
 import com.kairo.app.ui.theme.KairoOutlineVariant
 import com.kairo.app.ui.theme.KairoPrimary
 import com.kairo.app.ui.theme.KairoSurfaceContainer
@@ -59,10 +62,11 @@ fun EditListItemDialog(
     item: ListItem,
     hasSubtasks: Boolean = false,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, iconName: String, notes: String?, targetDate: String?, targetDateMillis: Long?) -> Unit
+    onConfirm: (title: String, iconName: String, notes: String?, targetDate: String?, targetDateMillis: Long?, sublistStyle: SublistStyle) -> Unit
 ) {
     var title by remember(item.id, hasSubtasks) { mutableStateOf(item.title) }
     var selectedIcon by remember(item.id, hasSubtasks) { mutableStateOf(item.iconName) }
+    var selectedStyle by remember(item.id, hasSubtasks) { mutableStateOf(item.sublistStyle) }
     var titleError by remember { mutableStateOf<String?>(null) }
     var showCustomEmojiDialog by remember { mutableStateOf(false) }
     var customEmojiInput by remember { mutableStateOf("") }
@@ -78,6 +82,7 @@ fun EditListItemDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(20.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
                 // Header: for parent show icon container + title; for leaf show title only
                 Row(
@@ -256,6 +261,13 @@ fun EditListItemDialog(
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    SublistStyleSelector(
+                        selectedStyle = selectedStyle,
+                        onSelect = { selectedStyle = it }
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(20.dp))
@@ -288,7 +300,8 @@ fun EditListItemDialog(
                                 if (hasSubtasks) selectedIcon else item.iconName,
                                 item.notes,
                                 item.targetDate,
-                                item.targetDateMillis
+                                item.targetDateMillis,
+                                if (hasSubtasks) selectedStyle else item.sublistStyle
                             )
                         },
                         modifier = Modifier
