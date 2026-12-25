@@ -57,6 +57,7 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -107,6 +108,8 @@ import com.kairo.app.feature.lists.data.ListRepository
 import com.kairo.app.feature.lists.model.ListIconCatalog
 import com.kairo.app.feature.lists.model.ListIconDisplay
 import com.kairo.app.feature.lists.model.ListItem
+import com.kairo.app.feature.lists.model.LockedTargetInfo
+import com.kairo.app.feature.lists.model.ShareTargetType
 import com.kairo.app.feature.lists.model.SublistStyle
 import com.kairo.app.feature.lists.ui.AddMultipleItemsDialog
 import com.kairo.app.feature.lists.ui.AdjustParentListDialog
@@ -136,6 +139,10 @@ fun ListDetailScreen(
     val isListLocked = lockedListPins.containsKey(listId) && !unlockedListIds.contains(listId)
     val hasPin = lockedListPins.containsKey(listId)
     var detailPinDialogMode by remember { mutableStateOf<PinDialogMode?>(null) }
+    var detailPinTarget by remember { mutableStateOf<LockedTargetInfo?>(null) }
+    var detailPinPendingExpandId by remember { mutableStateOf<String?>(null) }
+    var detailPinPendingDrillItem by remember { mutableStateOf<ListItem?>(null) }
+    var shareTarget by remember { mutableStateOf<ShareTargetInfo?>(null) }
 
     val currentListStats = allListsWithStats.find { it.list.id == listId }
     val currentList = currentListStats?.list
@@ -184,6 +191,18 @@ fun ListDetailScreen(
         breadcrumbStack.lastOrNull()?.let { last -> listItems.find { it.id == last.id } }
     }
 
+    val activeDetailLockTarget = remember(currentList, breadcrumbStack.toList(), lockedListPins, unlockedListIds) {
+        if (isListLocked) {
+            LockedTargetInfo(isList = true, id = currentList.id, title = currentList.name, listId = currentList.id)
+        } else {
+            breadcrumbStack.firstOrNull { crumb ->
+                lockedListPins.containsKey(crumb.id) && !unlockedListIds.contains(crumb.id)
+            }?.let { lockedCrumb ->
+                LockedTargetInfo(isList = false, id = lockedCrumb.id, title = lockedCrumb.title, listId = lockedCrumb.listId)
+            }
+        }
+    }
+
     var searchQuery by remember { mutableStateOf("") }
     var isSearchActive by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -200,7 +219,7 @@ fun ListDetailScreen(
     // Items scoped to current level (root if breadcrumbs empty, or children of currentParent)
     // When searching, recursively searches all items in the list!
     // Parent items (items that have subtasks) automatically float to the top above leaf items
-    val scopedActiveItems = remember(activeItems, listItems, currentParent, searchQuery) {
+    val scopedActiveItems = remember(activeItems, listItems, currentParent, searchQuery, lockedListPins, unlockedListIds) {
         val base = if (searchQuery.isNotBlank()) {
             activeItems
         } else if (currentParent == null) {
@@ -212,8 +231,10 @@ fun ListDetailScreen(
             base
         } else {
             base.filter {
-                it.title.contains(searchQuery, ignoreCase = true) ||
-                    (it.notes?.contains(searchQuery, ignoreCase = true) == true)
+                !ListRepository.hasLockedStrictAncestor(it) &&
+                    !ListRepository.isItemDirectlyLocked(it.id) &&
+                    (it.title.contains(searchQuery, ignoreCase = true) ||
+                        (it.notes?.contains(searchQuery, ignoreCase = true) == true))
             }
         }
         val (parents, leaves) = searched.partition { item ->
@@ -222,7 +243,7 @@ fun ListDetailScreen(
         parents.sortedBy { it.position } + leaves.sortedBy { it.position }
     }
 
-    val scopedCompletedItems = remember(completedItems, listItems, currentParent, searchQuery) {
+    val scopedCompletedItems = remember(completedItems, listItems, currentParent, searchQuery, lockedListPins, unlockedListIds) {
         val base = if (searchQuery.isNotBlank()) {
             completedItems
         } else if (currentParent == null) {
@@ -234,8 +255,10 @@ fun ListDetailScreen(
             base
         } else {
             base.filter {
-                it.title.contains(searchQuery, ignoreCase = true) ||
-                    (it.notes?.contains(searchQuery, ignoreCase = true) == true)
+                !ListRepository.hasLockedStrictAncestor(it) &&
+                    !ListRepository.isItemDirectlyLocked(it.id) &&
+                    (it.title.contains(searchQuery, ignoreCase = true) ||
+                        (it.notes?.contains(searchQuery, ignoreCase = true) == true))
             }
         }
         val (parents, leaves) = searched.partition { item ->
@@ -252,11 +275,59 @@ fun ListDetailScreen(
     var expandedInlineCompletedIds by remember(listId) { mutableStateOf(emptySet<String>()) }
 
     fun toggleInlineExpand(itemId: String) {
+        if (ListRepository.isItemDirectlyLocked(itemId)) {
+            val target = listItems.find { it.id == itemId }
+            if (target != null) {
+                detailPinTarget = LockedTargetInfo(isList = false, id = target.id, title = target.title, listId = target.listId)
+                detailPinPendingExpandId = target.id
+                detailPinPendingDrillItem = null
+                detailPinDialogMode = PinDialogMode.UNLOCK_TEMPORARY
+            }
+            return
+        }
         expandedInlineIds = if (expandedInlineIds.contains(itemId)) {
             expandedInlineIds - itemId
         } else {
             expandedInlineIds + itemId
         }
+    }
+
+    fun handleLockItemAction(item: ListItem, action: String) {
+        when (action) {
+            "LOCK_NOW" -> {
+                ListRepository.lockListAgain(item.id)
+                expandedInlineIds = expandedInlineIds - item.id
+            }
+            "SET_PIN" -> {
+                detailPinTarget = LockedTargetInfo(isList = false, id = item.id, title = item.title, listId = item.listId)
+                detailPinPendingExpandId = null
+                detailPinPendingDrillItem = null
+                detailPinDialogMode = PinDialogMode.SET_PIN
+            }
+            "REMOVE_PIN" -> {
+                detailPinTarget = LockedTargetInfo(isList = false, id = item.id, title = item.title, listId = item.listId)
+                detailPinPendingExpandId = null
+                detailPinPendingDrillItem = null
+                detailPinDialogMode = PinDialogMode.REMOVE_PIN
+            }
+            else -> { // UNLOCK
+                detailPinTarget = LockedTargetInfo(isList = false, id = item.id, title = item.title, listId = item.listId)
+                detailPinPendingExpandId = if (item.sublistStyle == SublistStyle.INLINE) item.id else null
+                detailPinPendingDrillItem = if (item.sublistStyle != SublistStyle.INLINE) item else null
+                detailPinDialogMode = PinDialogMode.UNLOCK_TEMPORARY
+            }
+        }
+    }
+
+    fun handleShareItem(item: ListItem) {
+        shareTarget = ShareTargetInfo(
+            targetType = ShareTargetType.ITEM,
+            targetId = item.id,
+            listId = item.listId,
+            title = item.title,
+            iconName = item.iconName,
+            hasPinLock = ListRepository.hasPin(item.id) || ListRepository.hasPin(item.listId)
+        )
     }
 
     fun toggleInlineCompleted(parentId: String) {
@@ -372,6 +443,7 @@ fun ListDetailScreen(
     }
 
     fun computeVisibleItemIds(): Set<String> {
+        if (activeDetailLockTarget != null) return emptySet()
         val base = scopedActiveItems + scopedCompletedItems
         if (searchQuery.isNotBlank()) return base.map { it.id }.toSet()
 
@@ -383,7 +455,8 @@ fun ListDetailScreen(
             for (node in nodes) {
                 if (!visited.add(node.id)) continue
                 result.add(node.id)
-                if (node.sublistStyle == SublistStyle.INLINE && expandedInlineIds.contains(node.id)) {
+                val isNodeLocked = lockedListPins.containsKey(node.id) && !unlockedListIds.contains(node.id)
+                if (node.sublistStyle == SublistStyle.INLINE && expandedInlineIds.contains(node.id) && !isNodeLocked) {
                     val direct = childrenByParent[node.id].orEmpty()
                     val active = direct.filter { !it.isCompleted }
                     val completed = if (expandedInlineCompletedIds.contains(node.id)) {
@@ -625,7 +698,7 @@ fun ListDetailScreen(
                                     onDismissRequest = { headerMoreMenuExpanded = false },
                                     modifier = Modifier.background(KairoSurfaceContainerHigh)
                                 ) {
-                                    if (currentParent != null && !isListLocked) {
+                                    if (currentParent != null && activeDetailLockTarget == null) {
                                         DropdownMenuItem(
                                             text = { Text("Edit Parent") },
                                             leadingIcon = { Icon(Icons.Default.Edit, null, tint = KairoPrimary) },
@@ -635,6 +708,26 @@ fun ListDetailScreen(
                                             }
                                         )
                                     }
+
+                                    DropdownMenuItem(
+                                        text = { Text(if (currentParent != null) "Share Folder" else "Share List") },
+                                        leadingIcon = { Icon(Icons.Default.Share, null, tint = KairoSecondary) },
+                                        onClick = {
+                                            headerMoreMenuExpanded = false
+                                            if (currentParent != null) {
+                                                handleShareItem(currentParent)
+                                            } else {
+                                                shareTarget = ShareTargetInfo(
+                                                    targetType = ShareTargetType.LIST,
+                                                    targetId = currentList.id,
+                                                    listId = currentList.id,
+                                                    title = currentList.name,
+                                                    iconName = currentList.iconName,
+                                                    hasPinLock = hasPin
+                                                )
+                                            }
+                                        }
+                                    )
 
                                     DropdownMenuItem(
                                         text = { Text("Details") },
@@ -654,22 +747,34 @@ fun ListDetailScreen(
                                         }
                                     )
 
-                                    if (isListLocked) {
+                                    val scopeTarget = if (currentParent != null) {
+                                        LockedTargetInfo(isList = false, id = currentParent.id, title = currentParent.title, listId = currentParent.listId)
+                                    } else {
+                                        LockedTargetInfo(isList = true, id = currentList.id, title = currentList.name, listId = currentList.id)
+                                    }
+                                    val scopeHasPin = lockedListPins.containsKey(scopeTarget.id)
+                                    val scopeIsLocked = scopeHasPin && !unlockedListIds.contains(scopeTarget.id)
+                                    val scopeNoun = if (scopeTarget.isList) "List" else "Folder"
+
+                                    if (scopeIsLocked) {
                                         DropdownMenuItem(
-                                            text = { Text("Unlock List") },
+                                            text = { Text("Unlock $scopeNoun") },
                                             leadingIcon = { Icon(Icons.Default.LockOpen, null, tint = KairoPrimary) },
                                             onClick = {
                                                 headerMoreMenuExpanded = false
+                                                detailPinTarget = scopeTarget
+                                                detailPinPendingExpandId = null
+                                                detailPinPendingDrillItem = null
                                                 detailPinDialogMode = PinDialogMode.UNLOCK_TEMPORARY
                                             }
                                         )
-                                    } else if (hasPin) {
+                                    } else if (scopeHasPin) {
                                         DropdownMenuItem(
                                             text = { Text("Lock Now") },
                                             leadingIcon = { Icon(Icons.Default.Lock, null, tint = KairoPrimary) },
                                             onClick = {
                                                 headerMoreMenuExpanded = false
-                                                ListRepository.lockListAgain(currentList.id)
+                                                ListRepository.lockListAgain(scopeTarget.id)
                                             }
                                         )
                                         DropdownMenuItem(
@@ -677,15 +782,21 @@ fun ListDetailScreen(
                                             leadingIcon = { Icon(Icons.Default.LockOpen, null, tint = KairoHighUrgent) },
                                             onClick = {
                                                 headerMoreMenuExpanded = false
+                                                detailPinTarget = scopeTarget
+                                                detailPinPendingExpandId = null
+                                                detailPinPendingDrillItem = null
                                                 detailPinDialogMode = PinDialogMode.REMOVE_PIN
                                             }
                                         )
                                     } else {
                                         DropdownMenuItem(
-                                            text = { Text("Lock List") },
+                                            text = { Text("Lock $scopeNoun") },
                                             leadingIcon = { Icon(Icons.Default.Lock, null, tint = KairoPrimary) },
                                             onClick = {
                                                 headerMoreMenuExpanded = false
+                                                detailPinTarget = scopeTarget
+                                                detailPinPendingExpandId = null
+                                                detailPinPendingDrillItem = null
                                                 detailPinDialogMode = PinDialogMode.SET_PIN
                                             }
                                         )
@@ -709,7 +820,7 @@ fun ListDetailScreen(
                                         }
                                     )
 
-                                    if (!isListLocked) {
+                                    if (activeDetailLockTarget == null) {
                                         DropdownMenuItem(
                                             text = { Text("Select") },
                                             leadingIcon = {
@@ -805,7 +916,8 @@ fun ListDetailScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (isListLocked) {
+            if (activeDetailLockTarget != null) {
+                val lockTarget = activeDetailLockTarget
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -831,7 +943,7 @@ fun ListDetailScreen(
                     Spacer(modifier = Modifier.height(18.dp))
 
                     Text(
-                        text = "${currentList.name} is Locked",
+                        text = "${lockTarget.title} is Locked",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -840,7 +952,7 @@ fun ListDetailScreen(
                     Spacer(modifier = Modifier.height(6.dp))
 
                     Text(
-                        text = "Enter the list PIN to view subtasks and manage items in this list.",
+                        text = "Enter the PIN to view subtasks and manage items in this ${if (lockTarget.isList) "list" else "folder"}.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
@@ -850,6 +962,9 @@ fun ListDetailScreen(
 
                     Button(
                         onClick = {
+                            detailPinTarget = lockTarget
+                            detailPinPendingExpandId = null
+                            detailPinPendingDrillItem = null
                             detailPinDialogMode = PinDialogMode.UNLOCK_TEMPORARY
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = KairoPrimary),
@@ -857,7 +972,7 @@ fun ListDetailScreen(
                     ) {
                         Icon(Icons.Default.Lock, null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Unlock List", fontWeight = FontWeight.Bold)
+                        Text(if (lockTarget.isList) "Unlock List" else "Unlock Folder", fontWeight = FontWeight.Bold)
                     }
                 }
             } else {
@@ -951,6 +1066,10 @@ fun ListDetailScreen(
                             selectedItemIds = selectedItemIds,
                             expandedInlineIds = expandedInlineIds,
                             expandedInlineCompletedIds = expandedInlineCompletedIds,
+                            lockedListPins = lockedListPins,
+                            unlockedListIds = unlockedListIds,
+                            onLockAction = ::handleLockItemAction,
+                            onShareItem = ::handleShareItem,
                             buildDragHandleModifier = { itm, sec -> buildItemDragHandleModifier(itm, sec) },
                             onToggleSelect = { id ->
                                 selectedItemIds = if (selectedItemIds.contains(id)) selectedItemIds - id else selectedItemIds + id
@@ -968,7 +1087,9 @@ fun ListDetailScreen(
                             onToggleCompleted = { ListRepository.toggleItemCompleted(it) },
                             onDrillDown = { target ->
                                 if (draggingItemId == null) {
-                                    if (searchQuery.isNotBlank()) {
+                                    if (ListRepository.isItemDirectlyLocked(target.id)) {
+                                        handleLockItemAction(target, "UNLOCK")
+                                    } else if (searchQuery.isNotBlank()) {
                                         val ancestors = ListRepository.getAncestorItems(target.id, listItems)
                                         breadcrumbStack.clear()
                                         breadcrumbStack.addAll(ancestors)
@@ -1085,6 +1206,10 @@ fun ListDetailScreen(
                                     selectedItemIds = selectedItemIds,
                                     expandedInlineIds = expandedInlineIds,
                                     expandedInlineCompletedIds = expandedInlineCompletedIds,
+                                    lockedListPins = lockedListPins,
+                                    unlockedListIds = unlockedListIds,
+                                    onLockAction = ::handleLockItemAction,
+                                    onShareItem = ::handleShareItem,
                                     buildDragHandleModifier = { itm, sec -> buildItemDragHandleModifier(itm, sec) },
                                     onToggleSelect = { id ->
                                         selectedItemIds = if (selectedItemIds.contains(id)) selectedItemIds - id else selectedItemIds + id
@@ -1102,7 +1227,9 @@ fun ListDetailScreen(
                                     onToggleCompleted = { ListRepository.toggleItemCompleted(it) },
                                     onDrillDown = { target ->
                                         if (draggingItemId == null) {
-                                            if (searchQuery.isNotBlank()) {
+                                            if (ListRepository.isItemDirectlyLocked(target.id)) {
+                                                handleLockItemAction(target, "UNLOCK")
+                                            } else if (searchQuery.isNotBlank()) {
                                                 val ancestors = ListRepository.getAncestorItems(target.id, listItems)
                                                 breadcrumbStack.clear()
                                                 breadcrumbStack.addAll(ancestors)
@@ -1736,35 +1863,62 @@ if (showDeleteConfirmDialog) {
         )
     }
 
-    // PIN Dialog for lock / unlock operations
+    // PIN Dialog for lock / unlock operations (root list OR nested parent folder)
     if (detailPinDialogMode != null) {
         val mode = detailPinDialogMode!!
+        val target = detailPinTarget ?: LockedTargetInfo(isList = true, id = currentList.id, title = currentList.name, listId = currentList.id)
         ListPinDialog(
-            listName = currentList.name,
+            listName = target.title,
             mode = mode,
-            onDismiss = { detailPinDialogMode = null },
+            targetNoun = if (target.isList) "List" else "Folder",
+            onDismiss = {
+                detailPinDialogMode = null
+                detailPinTarget = null
+                detailPinPendingExpandId = null
+                detailPinPendingDrillItem = null
+            },
             onConfirm = { pin ->
                 when (mode) {
                     PinDialogMode.SET_PIN -> {
-                        ListRepository.setListPin(currentList.id, pin)
+                        ListRepository.setListPin(target.id, pin)
                         detailPinDialogMode = null
-                        Toast.makeText(context, "'${currentList.name}' locked with PIN", Toast.LENGTH_SHORT).show()
+                        detailPinTarget = null
+                        Toast.makeText(context, "'${target.title}' locked with PIN", Toast.LENGTH_SHORT).show()
                         true
                     }
                     PinDialogMode.UNLOCK_TEMPORARY -> {
-                        if (ListRepository.verifyPin(currentList.id, pin)) {
-                            ListRepository.unlockListTemporarily(currentList.id)
+                        if (ListRepository.verifyPin(target.id, pin)) {
+                            ListRepository.unlockListTemporarily(target.id)
+                            detailPinPendingExpandId?.let { expId ->
+                                expandedInlineIds = expandedInlineIds + expId
+                            }
+                            detailPinPendingDrillItem?.let { drillItem ->
+                                if (searchQuery.isNotBlank()) {
+                                    val ancestors = ListRepository.getAncestorItems(drillItem.id, listItems)
+                                    breadcrumbStack.clear()
+                                    breadcrumbStack.addAll(ancestors)
+                                    breadcrumbStack.add(drillItem)
+                                    searchQuery = ""
+                                    isSearchActive = false
+                                } else {
+                                    breadcrumbStack.add(drillItem)
+                                }
+                            }
                             detailPinDialogMode = null
+                            detailPinTarget = null
+                            detailPinPendingExpandId = null
+                            detailPinPendingDrillItem = null
                             true
                         } else {
                             false
                         }
                     }
                     PinDialogMode.REMOVE_PIN -> {
-                        if (ListRepository.verifyPin(currentList.id, pin)) {
-                            ListRepository.removeListPin(currentList.id)
+                        if (ListRepository.verifyPin(target.id, pin)) {
+                            ListRepository.removeListPin(target.id)
                             detailPinDialogMode = null
-                            Toast.makeText(context, "Protection removed from '${currentList.name}'", Toast.LENGTH_SHORT).show()
+                            detailPinTarget = null
+                            Toast.makeText(context, "Protection removed from '${target.title}'", Toast.LENGTH_SHORT).show()
                             true
                         } else {
                             false
@@ -1772,6 +1926,13 @@ if (showDeleteConfirmDialog) {
                     }
                 }
             }
+        )
+    }
+
+    if (shareTarget != null) {
+        ShareListDialog(
+            target = shareTarget!!,
+            onDismiss = { shareTarget = null }
         )
     }
 
@@ -1885,6 +2046,10 @@ private fun ParentListItemCard(
     isExpanded: Boolean = false,
     onToggleExpand: (() -> Unit)? = null,
     onToggleSublistStyle: ((ListItem) -> Unit)? = null,
+    isLocked: Boolean = false,
+    hasPin: Boolean = false,
+    onLockAction: ((ListItem, String) -> Unit)? = null,
+    onShareItem: ((ListItem) -> Unit)? = null,
     inlineContent: (@Composable () -> Unit)? = null,
     onToggleCompleted: (id: String) -> Unit,
     onDrillDown: () -> Unit,
@@ -1925,6 +2090,7 @@ private fun ParentListItemCard(
                 if (!isBeingDragged) {
                     when {
                         isSelectionMode -> onToggleSelect()
+                        isLocked && onLockAction != null -> onLockAction(item, "UNLOCK")
                         onNavigateToLocation != null -> onNavigateToLocation()
                         isInlineStyle && onToggleExpand != null -> onToggleExpand()
                         else -> onDrillDown()
@@ -1983,15 +2149,29 @@ private fun ParentListItemCard(
                     Spacer(modifier = Modifier.width(10.dp))
 
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = item.title,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isLocallyCompleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                            textDecoration = if (isLocallyCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = item.title,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isLocallyCompleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                textDecoration = if (isLocallyCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (isLocked) {
+                                Icon(
+                                    imageVector = Icons.Default.Lock,
+                                    contentDescription = "Locked",
+                                    tint = KairoPrimary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
 
                         if (!breadcrumbPath.isNullOrEmpty()) {
                             Spacer(modifier = Modifier.height(2.dp))
@@ -2027,11 +2207,11 @@ private fun ParentListItemCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "$completedSubtasks/$totalSubtasks completed",
+                                text = if (isLocked) "Locked with PIN" else "$completedSubtasks/$totalSubtasks completed",
                                 fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (isLocked) KairoPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (isInlineStyle) {
+                            if (!isLocked && isInlineStyle) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
                                     color = KairoPrimary.copy(alpha = 0.14f),
@@ -2074,7 +2254,7 @@ private fun ParentListItemCard(
 
             // Inline chevron + Copy + 3-dots Menu for Parent Subtask Card on the far right
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (isInlineStyle && breadcrumbPath.isNullOrEmpty() && onToggleExpand != null) {
+                if (!isLocked && isInlineStyle && breadcrumbPath.isNullOrEmpty() && onToggleExpand != null) {
                     val inlineChevronRotation by animateFloatAsState(
                         targetValue = if (isExpanded) 180f else 0f,
                         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
@@ -2118,14 +2298,16 @@ private fun ParentListItemCard(
                     onDismissRequest = { itemMenuExpanded = false },
                     modifier = Modifier.background(KairoSurfaceContainerHigh)
                 ) {
-                    DropdownMenuItem(
-                        text = { Text("Add Subtask") },
-                        leadingIcon = { Icon(Icons.Default.Add, null, tint = KairoPrimary) },
-                        onClick = {
-                            itemMenuExpanded = false
-                            onAddSubtask(item.id)
-                        }
-                    )
+                    if (!isLocked) {
+                        DropdownMenuItem(
+                            text = { Text("Add Subtask") },
+                            leadingIcon = { Icon(Icons.Default.Add, null, tint = KairoPrimary) },
+                            onClick = {
+                                itemMenuExpanded = false
+                                onAddSubtask(item.id)
+                            }
+                        )
+                    }
 
                     DropdownMenuItem(
                         text = { Text("Adjust Parent") },
@@ -2145,6 +2327,56 @@ private fun ParentListItemCard(
                         }
                     )
 
+                    if (onShareItem != null) {
+                        DropdownMenuItem(
+                            text = { Text("Share Link") },
+                            leadingIcon = { Icon(Icons.Default.Share, null, tint = KairoSecondary) },
+                            onClick = {
+                                itemMenuExpanded = false
+                                onShareItem(item)
+                            }
+                        )
+                    }
+
+                    if (onLockAction != null) {
+                        if (isLocked) {
+                            DropdownMenuItem(
+                                text = { Text("Unlock Folder") },
+                                leadingIcon = { Icon(Icons.Default.LockOpen, null, tint = KairoPrimary) },
+                                onClick = {
+                                    itemMenuExpanded = false
+                                    onLockAction(item, "UNLOCK")
+                                }
+                            )
+                        } else if (hasPin) {
+                            DropdownMenuItem(
+                                text = { Text("Lock Now") },
+                                leadingIcon = { Icon(Icons.Default.Lock, null, tint = KairoPrimary) },
+                                onClick = {
+                                    itemMenuExpanded = false
+                                    onLockAction(item, "LOCK_NOW")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Unlock Permanently") },
+                                leadingIcon = { Icon(Icons.Default.LockOpen, null, tint = KairoHighUrgent) },
+                                onClick = {
+                                    itemMenuExpanded = false
+                                    onLockAction(item, "REMOVE_PIN")
+                                }
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("Lock Folder") },
+                                leadingIcon = { Icon(Icons.Default.Lock, null, tint = KairoPrimary) },
+                                onClick = {
+                                    itemMenuExpanded = false
+                                    onLockAction(item, "SET_PIN")
+                                }
+                            )
+                        }
+                    }
+
                     DropdownMenuItem(
                         text = { Text("Edit") },
                         leadingIcon = { Icon(Icons.Default.Edit, null, tint = KairoPrimary) },
@@ -2154,7 +2386,7 @@ private fun ParentListItemCard(
                         }
                     )
 
-                    if (onToggleSublistStyle != null) {
+                    if (!isLocked && onToggleSublistStyle != null) {
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -2175,23 +2407,25 @@ private fun ParentListItemCard(
                         )
                     }
 
-                    HorizontalDivider(color = KairoOutlineVariant.copy(alpha = 0.2f))
+                    if (!isLocked) {
+                        HorizontalDivider(color = KairoOutlineVariant.copy(alpha = 0.2f))
 
-                    DropdownMenuItem(
-                        text = { Text("Delete", color = KairoHighUrgent) },
-                        leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = KairoHighUrgent) },
-                        onClick = {
-                            itemMenuExpanded = false
-                            onDelete(item)
-                        }
-                    )
+                        DropdownMenuItem(
+                            text = { Text("Delete", color = KairoHighUrgent) },
+                            leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = KairoHighUrgent) },
+                            onClick = {
+                                itemMenuExpanded = false
+                                onDelete(item)
+                            }
+                        )
+                    }
                 }
                 }
             }
         }
 
         AnimatedVisibility(
-            visible = isInlineStyle && isExpanded && breadcrumbPath.isNullOrEmpty() && inlineContent != null
+            visible = !isLocked && isInlineStyle && isExpanded && breadcrumbPath.isNullOrEmpty() && inlineContent != null
         ) {
             Column(
                 modifier = Modifier
@@ -2453,6 +2687,10 @@ private fun ListItemNodeRow(
     selectedItemIds: Set<String>,
     expandedInlineIds: Set<String>,
     expandedInlineCompletedIds: Set<String>,
+    lockedListPins: Map<String, String>,
+    unlockedListIds: Set<String>,
+    onLockAction: (ListItem, String) -> Unit,
+    onShareItem: (ListItem) -> Unit,
     buildDragHandleModifier: (ListItem, List<ListItem>) -> Modifier,
     onToggleSelect: (String) -> Unit,
     onToggleInlineExpand: (String) -> Unit,
@@ -2489,6 +2727,8 @@ private fun ListItemNodeRow(
 
     if (hasSubtasks) {
         val isExpanded = expandedInlineIds.contains(item.id)
+        val itemHasPin = lockedListPins.containsKey(item.id)
+        val itemIsLocked = itemHasPin && !unlockedListIds.contains(item.id)
         ParentListItemCard(
             item = item,
             completedSubtasks = completedSubtasks,
@@ -2504,7 +2744,11 @@ private fun ListItemNodeRow(
             isExpanded = isExpanded,
             onToggleExpand = { onToggleInlineExpand(item.id) },
             onToggleSublistStyle = onToggleSublistStyle,
-            inlineContent = if (item.sublistStyle == SublistStyle.INLINE && isExpanded && breadcrumbPath.isNullOrEmpty()) {
+            isLocked = itemIsLocked,
+            hasPin = itemHasPin,
+            onLockAction = onLockAction,
+            onShareItem = onShareItem,
+            inlineContent = if (!itemIsLocked && item.sublistStyle == SublistStyle.INLINE && isExpanded && breadcrumbPath.isNullOrEmpty()) {
                 {
                     InlineSublistBranch(
                         parentItem = item,
@@ -2517,6 +2761,10 @@ private fun ListItemNodeRow(
                         selectedItemIds = selectedItemIds,
                         expandedInlineIds = expandedInlineIds,
                         expandedInlineCompletedIds = expandedInlineCompletedIds,
+                        lockedListPins = lockedListPins,
+                        unlockedListIds = unlockedListIds,
+                        onLockAction = onLockAction,
+                        onShareItem = onShareItem,
                         buildDragHandleModifier = buildDragHandleModifier,
                         onToggleSelect = onToggleSelect,
                         onToggleInlineExpand = onToggleInlineExpand,
@@ -2583,6 +2831,10 @@ private fun InlineSublistBranch(
     selectedItemIds: Set<String>,
     expandedInlineIds: Set<String>,
     expandedInlineCompletedIds: Set<String>,
+    lockedListPins: Map<String, String>,
+    unlockedListIds: Set<String>,
+    onLockAction: (ListItem, String) -> Unit,
+    onShareItem: (ListItem) -> Unit,
     buildDragHandleModifier: (ListItem, List<ListItem>) -> Modifier,
     onToggleSelect: (String) -> Unit,
     onToggleInlineExpand: (String) -> Unit,
@@ -2723,6 +2975,10 @@ private fun InlineSublistBranch(
                         selectedItemIds = selectedItemIds,
                         expandedInlineIds = expandedInlineIds,
                         expandedInlineCompletedIds = expandedInlineCompletedIds,
+                        lockedListPins = lockedListPins,
+                        unlockedListIds = unlockedListIds,
+                        onLockAction = onLockAction,
+                        onShareItem = onShareItem,
                         buildDragHandleModifier = buildDragHandleModifier,
                         onToggleSelect = onToggleSelect,
                         onToggleInlineExpand = onToggleInlineExpand,
@@ -2812,6 +3068,10 @@ private fun InlineSublistBranch(
                                     selectedItemIds = selectedItemIds,
                                     expandedInlineIds = expandedInlineIds,
                                     expandedInlineCompletedIds = expandedInlineCompletedIds,
+                                    lockedListPins = lockedListPins,
+                                    unlockedListIds = unlockedListIds,
+                                    onLockAction = onLockAction,
+                                    onShareItem = onShareItem,
                                     buildDragHandleModifier = buildDragHandleModifier,
                                     onToggleSelect = onToggleSelect,
                                     onToggleInlineExpand = onToggleInlineExpand,

@@ -42,6 +42,27 @@ enum class SublistStyle {
     INLINE
 }
 
+enum class ShareTargetType {
+    LIST,
+    ITEM
+}
+
+data class ListShareRecord(
+    val token: String,
+    val secret: String,
+    val targetType: ShareTargetType,
+    val targetId: String,
+    val listId: String,
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class LockedTargetInfo(
+    val isList: Boolean,
+    val id: String,
+    val title: String,
+    val listId: String
+)
+
 data class ListItem(
     val id: String = UUID.randomUUID().toString(),
     val userCode: String = "DEFAULT",

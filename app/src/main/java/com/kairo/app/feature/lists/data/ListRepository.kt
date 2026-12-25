@@ -6,7 +6,10 @@ import android.util.Log
 import com.kairo.app.KairoApplication
 import com.kairo.app.data.auth.AuthManager
 import com.kairo.app.feature.lists.model.ListItem
+import com.kairo.app.feature.lists.model.ListShareRecord
 import com.kairo.app.feature.lists.model.ListWithStats
+import com.kairo.app.feature.lists.model.LockedTargetInfo
+import com.kairo.app.feature.lists.model.ShareTargetType
 import com.kairo.app.feature.lists.model.SublistStyle
 import com.kairo.app.feature.lists.model.TaskList
 import com.kairo.app.feature.sync.SupabaseClient
@@ -19,6 +22,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.SecureRandom
 import java.util.UUID
 
 object ListRepository {
@@ -29,6 +33,8 @@ object ListRepository {
     private const val KEY_ITEMS = "saved_list_items"
     private const val KEY_COMPLETED_EMPTY_LISTS = "saved_completed_empty_lists"
     private const val KEY_LIST_PINS = "saved_list_pins"
+    private const val KEY_LIST_SHARES = "saved_list_shares"
+    const val CANONICAL_SHARE_ORIGIN = "https://kairo-manager.vercel.app"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _completedEmptyListIds = mutableSetOf<String>()
@@ -57,9 +63,13 @@ object ListRepository {
     private val _lockedListPins = MutableStateFlow<Map<String, String>>(emptyMap())
     val lockedListPins: StateFlow<Map<String, String>> = _lockedListPins.asStateFlow()
 
-    // Session-based temporarily unlocked lists
+    // Session-based temporarily unlocked lists & nested folders
     private val _unlockedListIds = MutableStateFlow<Set<String>>(emptySet())
     val unlockedListIds: StateFlow<Set<String>> = _unlockedListIds.asStateFlow()
+
+    // Active share links: Map of targetId -> ListShareRecord
+    private val _sharedLinks = MutableStateFlow<Map<String, ListShareRecord>>(emptyMap())
+    val sharedLinks: StateFlow<Map<String, ListShareRecord>> = _sharedLinks.asStateFlow()
 
     init {
         if (KairoApplication.isInitialized) {
@@ -255,6 +265,7 @@ object ListRepository {
                 }
 
                 fetchPinsFromSupabase(userCode)
+                fetchSharesFromSupabase(userCode)
             } finally {
                 isFetchInFlight = false
             }
@@ -266,6 +277,7 @@ object ListRepository {
             val listsJson = prefs?.getString(KEY_LISTS, null)
             val itemsJson = prefs?.getString(KEY_ITEMS, null)
             val pinsJson = prefs?.getString(KEY_LIST_PINS, null)
+            val sharesJson = prefs?.getString(KEY_LIST_SHARES, null)
 
             if (!pinsJson.isNullOrBlank()) {
                 val pinsMap = mutableMapOf<String, String>()
@@ -276,6 +288,10 @@ object ListRepository {
                     pinsMap[k] = pinsObj.getString(k)
                 }
                 _lockedListPins.value = pinsMap
+            }
+
+            if (!sharesJson.isNullOrBlank()) {
+                _sharedLinks.value = parseSharesJson(sharesJson)
             }
 
             val loadedLists = mutableListOf<TaskList>()
@@ -405,11 +421,14 @@ object ListRepository {
                     pinsObj.put(k, v)
                 }
 
+                val sharesObj = serializeSharesJson(_sharedLinks.value)
+
                 prefs?.edit()
                     ?.putString(KEY_LISTS, listsArray.toString())
                     ?.putString(KEY_ITEMS, itemsArray.toString())
                     ?.putString(KEY_COMPLETED_EMPTY_LISTS, emptyArray.toString())
                     ?.putString(KEY_LIST_PINS, pinsObj.toString())
+                    ?.putString(KEY_LIST_SHARES, sharesObj.toString())
                     ?.apply()
             } catch (e: Exception) {
                 Log.e(TAG, "Error saving lists to disk: ${e.message}", e)
@@ -651,9 +670,65 @@ object ListRepository {
         _unlockedListIds.value = _unlockedListIds.value - listId
     }
 
+    fun lockAllInList(listId: String) {
+        val itemIds = _items.value.filter { it.listId == listId }.map { it.id }.toSet()
+        _unlockedListIds.value = _unlockedListIds.value - listId - itemIds
+    }
+
     fun isListLocked(listId: String): Boolean {
         val hasPin = _lockedListPins.value.containsKey(listId)
         return hasPin && !_unlockedListIds.value.contains(listId)
+    }
+
+    fun isItemDirectlyLocked(itemId: String): Boolean {
+        val hasPin = _lockedListPins.value.containsKey(itemId)
+        return hasPin && !_unlockedListIds.value.contains(itemId)
+    }
+
+    fun hasLockedStrictAncestor(item: ListItem): Boolean {
+        if (isListLocked(item.listId)) return true
+        val parentId = item.parentId ?: return false
+        val listItemsById = _items.value.filter { it.listId == item.listId }.associateBy { it.id }
+        var currId: String? = parentId
+        val visited = mutableSetOf<String>()
+        while (currId != null && visited.add(currId)) {
+            if (isItemDirectlyLocked(currId)) return true
+            currId = listItemsById[currId]?.parentId
+        }
+        return false
+    }
+
+    fun getFirstLockedTargetForItem(itemId: String): LockedTargetInfo? {
+        val allItems = _items.value
+        val byId = allItems.associateBy { it.id }
+        val target = byId[itemId] ?: return null
+        if (isListLocked(target.listId)) {
+            val rootList = _lists.value.find { it.id == target.listId }
+            return LockedTargetInfo(
+                isList = true,
+                id = target.listId,
+                title = rootList?.name ?: "List",
+                listId = target.listId
+            )
+        }
+        val chain = mutableListOf<ListItem>()
+        var curr: ListItem? = target
+        val visited = mutableSetOf<String>()
+        while (curr != null && visited.add(curr.id)) {
+            chain.add(0, curr)
+            curr = curr.parentId?.let { byId[it] }
+        }
+        for (node in chain) {
+            if (isItemDirectlyLocked(node.id)) {
+                return LockedTargetInfo(
+                    isList = false,
+                    id = node.id,
+                    title = node.title,
+                    listId = node.listId
+                )
+            }
+        }
+        return null
     }
 
     fun hasPin(listId: String): Boolean {
@@ -662,6 +737,153 @@ object ListRepository {
 
     fun verifyPin(listId: String, pin: String): Boolean {
         return _lockedListPins.value[listId] == pin
+    }
+
+    // ==========================================
+    // SHARE LINK OPERATIONS
+    // ==========================================
+
+    fun getCanonicalShareUrl(token: String): String = "$CANONICAL_SHARE_ORIGIN/share/$token"
+
+    private fun generateRandomHexToken(byteLength: Int = 16): String {
+        val bytes = ByteArray(byteLength)
+        SecureRandom().nextBytes(bytes)
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    private fun parseSharesJson(raw: String): Map<String, ListShareRecord> {
+        val result = mutableMapOf<String, ListShareRecord>()
+        try {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val targetId = keys.next()
+                val rec = obj.optJSONObject(targetId) ?: continue
+                val token = rec.optString("token", "")
+                val secret = rec.optString("secret", "")
+                val targetTypeStr = rec.optString("targetType", "LIST")
+                val listId = rec.optString("listId", "")
+                val createdAt = rec.optLong("createdAt", System.currentTimeMillis())
+                if (token.isNotBlank() && secret.isNotBlank() && listId.isNotBlank()) {
+                    val tType = runCatching { ShareTargetType.valueOf(targetTypeStr) }.getOrDefault(ShareTargetType.LIST)
+                    result[targetId] = ListShareRecord(
+                        token = token,
+                        secret = secret,
+                        targetType = tType,
+                        targetId = targetId,
+                        listId = listId,
+                        createdAt = createdAt
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Error parsing shares json: ${e.message}")
+        }
+        return result
+    }
+
+    private fun serializeSharesJson(shares: Map<String, ListShareRecord>): JSONObject {
+        val obj = JSONObject()
+        shares.forEach { (targetId, rec) ->
+            obj.put(
+                targetId,
+                JSONObject().apply {
+                    put("token", rec.token)
+                    put("secret", rec.secret)
+                    put("targetType", rec.targetType.name)
+                    put("targetId", rec.targetId)
+                    put("listId", rec.listId)
+                    put("createdAt", rec.createdAt)
+                }
+            )
+        }
+        return obj
+    }
+
+    fun fetchSharesFromSupabase(userCode: String = getUserCodeSafe()) {
+        scope.launch {
+            val configId = "sys_kairo_list_shares_$userCode"
+            val result = SupabaseClient.getSystemTaskNotes(configId)
+            if (result.isSuccess) {
+                val notes = result.getOrNull()
+                if (!notes.isNullOrBlank()) {
+                    _sharedLinks.value = parseSharesJson(notes)
+                    saveToDisk()
+                }
+            }
+        }
+    }
+
+    fun createOrGetShareLink(
+        targetType: ShareTargetType,
+        targetId: String,
+        listId: String
+    ): ListShareRecord {
+        val userCode = getUserCodeSafe()
+        val existing = _sharedLinks.value[targetId]
+        val record = if (existing != null && existing.token.isNotBlank() && existing.secret.isNotBlank()) {
+            existing
+        } else {
+            val now = System.currentTimeMillis()
+            ListShareRecord(
+                token = generateRandomHexToken(16),
+                secret = generateRandomHexToken(16),
+                targetType = targetType,
+                targetId = targetId,
+                listId = listId,
+                createdAt = now
+            ).also { created ->
+                _sharedLinks.value = _sharedLinks.value + (targetId to created)
+                saveToDisk()
+            }
+        }
+
+        val updatedIndex = _sharedLinks.value
+        scope.launch {
+            val tokenPayload = JSONObject().apply {
+                put("token", record.token)
+                put("secret", record.secret)
+                put("targetType", record.targetType.name)
+                put("targetId", record.targetId)
+                put("listId", record.listId)
+                put("userCode", userCode)
+                put("createdAt", record.createdAt)
+            }
+            SupabaseClient.saveSystemTaskNotes(
+                taskId = "sys_kairo_share_${record.token}",
+                userCode = userCode,
+                title = "__SYSTEM_SHARE_TOKEN__",
+                notesJson = tokenPayload.toString()
+            )
+            SupabaseClient.saveSystemTaskNotes(
+                taskId = "sys_kairo_list_shares_$userCode",
+                userCode = userCode,
+                title = "__SYSTEM_LIST_SHARES__",
+                notesJson = serializeSharesJson(updatedIndex).toString()
+            )
+        }
+        return record
+    }
+
+    fun revokeShareLink(targetId: String) {
+        val userCode = getUserCodeSafe()
+        val existing = _sharedLinks.value[targetId]
+        val updated = _sharedLinks.value.toMutableMap()
+        updated.remove(targetId)
+        _sharedLinks.value = updated
+        saveToDisk()
+
+        scope.launch {
+            if (existing != null) {
+                SupabaseClient.deleteTask("sys_kairo_share_${existing.token}")
+            }
+            SupabaseClient.saveSystemTaskNotes(
+                taskId = "sys_kairo_list_shares_$userCode",
+                userCode = userCode,
+                title = "__SYSTEM_LIST_SHARES__",
+                notesJson = serializeSharesJson(updated).toString()
+            )
+        }
     }
 
     fun reorderLists(newOrder: List<TaskList>) {

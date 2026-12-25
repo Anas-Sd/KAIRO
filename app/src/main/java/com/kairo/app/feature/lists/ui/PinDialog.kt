@@ -66,6 +66,7 @@ enum class PinDialogMode {
 fun ListPinDialog(
     listName: String,
     mode: PinDialogMode,
+    targetNoun: String = "List",
     onDismiss: () -> Unit,
     onConfirm: (pin: String) -> Boolean
 ) {
@@ -80,8 +81,8 @@ fun ListPinDialog(
     }
 
     val title = when (mode) {
-        PinDialogMode.SET_PIN -> "Lock List"
-        PinDialogMode.UNLOCK_TEMPORARY -> "Unlock List"
+        PinDialogMode.SET_PIN -> "Lock $targetNoun"
+        PinDialogMode.UNLOCK_TEMPORARY -> "Unlock $targetNoun"
         PinDialogMode.REMOVE_PIN -> "Permanently Unlock"
     }
 
@@ -92,7 +93,7 @@ fun ListPinDialog(
     }
 
     val confirmButtonText = when (mode) {
-        PinDialogMode.SET_PIN -> "Lock List"
+        PinDialogMode.SET_PIN -> "Lock $targetNoun"
         PinDialogMode.UNLOCK_TEMPORARY -> "Unlock"
         PinDialogMode.REMOVE_PIN -> "Remove Lock"
     }

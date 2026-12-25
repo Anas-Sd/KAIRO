@@ -455,4 +455,10 @@ class ListHierarchyTest {
         assertEquals("Regular notes", parsedPage.notes)
         assertEquals(SublistStyle.PAGE, parsedPage.sublistStyle)
     }
+
+    @Test
+    fun testCanonicalShareUrl_usesConfiguredDomain() {
+        val url = ListRepository.getCanonicalShareUrl("abc123token")
+        assertEquals("https://kairo-manager.vercel.app/share/abc123token", url)
+    }
 }

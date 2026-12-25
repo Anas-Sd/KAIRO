@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,6 +83,8 @@ import com.kairo.app.feature.lists.data.ListRepository
 import com.kairo.app.feature.lists.model.ListIconCatalog
 import com.kairo.app.feature.lists.model.ListIconDisplay
 import com.kairo.app.feature.lists.model.ListWithStats
+import com.kairo.app.feature.lists.model.LockedTargetInfo
+import com.kairo.app.feature.lists.model.ShareTargetType
 import com.kairo.app.feature.lists.model.TaskList
 import com.kairo.app.feature.lists.ui.AdjustParentGroupDialog
 import com.kairo.app.feature.lists.ui.AdjustParentListDialog
@@ -91,6 +94,8 @@ import com.kairo.app.feature.lists.ui.ListCardLeadingControl
 import com.kairo.app.feature.lists.ui.ListDetailScreen
 import com.kairo.app.feature.lists.ui.ListPinDialog
 import com.kairo.app.feature.lists.ui.PinDialogMode
+import com.kairo.app.feature.lists.ui.ShareListDialog
+import com.kairo.app.feature.lists.ui.ShareTargetInfo
 import com.kairo.app.feature.lists.ui.TaskListDetailsBottomSheet
 import kotlin.math.roundToInt
 import com.kairo.app.ui.components.AppHeader
@@ -191,7 +196,9 @@ fun ListsScreen(
 
     // PIN lock dialog state
     var pinTargetList by remember { mutableStateOf<TaskList?>(null) }
+    var pinTargetOverride by remember { mutableStateOf<LockedTargetInfo?>(null) }
     var pinDialogMode by remember { mutableStateOf<PinDialogMode?>(null) }
+    var shareTarget by remember { mutableStateOf<ShareTargetInfo?>(null) }
 
     val allListsWithStats by ListRepository.listsWithStats.collectAsState()
     val allItems by ListRepository.items.collectAsState()
@@ -221,7 +228,7 @@ fun ListsScreen(
             onBack = {
                 val currentId = selectedListId
                 if (currentId != null) {
-                    ListRepository.lockListAgain(currentId)
+                    ListRepository.lockAllInList(currentId)
                 }
                 selectedListId = null
                 initialDrillDownItemId = null
@@ -246,7 +253,8 @@ fun ListsScreen(
             emptyList()
         } else {
             allItems.filter {
-                !ListRepository.isListLocked(it.listId) &&
+                !ListRepository.hasLockedStrictAncestor(it) &&
+                    !ListRepository.isItemDirectlyLocked(it.id) &&
                     (it.title.contains(searchQuery, ignoreCase = true) ||
                         (it.notes?.contains(searchQuery, ignoreCase = true) == true))
             }
@@ -672,6 +680,16 @@ fun ListsScreen(
                                             pinTargetList = stats.list
                                             pinDialogMode = if (hasPin) PinDialogMode.REMOVE_PIN else PinDialogMode.SET_PIN
                                         },
+                                        onShare = {
+                                            shareTarget = ShareTargetInfo(
+                                                targetType = ShareTargetType.LIST,
+                                                targetId = stats.list.id,
+                                                listId = stats.list.id,
+                                                title = stats.list.name,
+                                                iconName = stats.list.iconName,
+                                                hasPinLock = hasPin
+                                            )
+                                        },
                                         onDelete = { listToDelete = stats.list }
                                     )
                                 }
@@ -698,14 +716,11 @@ fun ListsScreen(
                                             selectedItemIds = if (checked) selectedItemIds + item.id else selectedItemIds - item.id
                                         },
                                         onClick = {
-                                            val isLocked = ListRepository.isListLocked(item.listId)
-                                            if (isLocked) {
-                                                val target = allListsWithStats.find { it.list.id == item.listId }?.list
-                                                if (target != null) {
-                                                    pinTargetList = target
-                                                    pinDialogMode = PinDialogMode.UNLOCK_TEMPORARY
-                                                    initialDrillDownItemId = item.id
-                                                }
+                                            val firstLocked = ListRepository.getFirstLockedTargetForItem(item.id)
+                                            if (firstLocked != null) {
+                                                pinTargetOverride = firstLocked
+                                                pinDialogMode = PinDialogMode.UNLOCK_TEMPORARY
+                                                initialDrillDownItemId = item.id
                                             } else {
                                                 selectedListId = item.listId
                                                 initialDrillDownItemId = item.id
@@ -768,6 +783,16 @@ fun ListsScreen(
                                         pinTargetList = stats.list
                                         pinDialogMode = if (hasPin) PinDialogMode.REMOVE_PIN else PinDialogMode.SET_PIN
                                     },
+                                    onShare = {
+                                        shareTarget = ShareTargetInfo(
+                                            targetType = ShareTargetType.LIST,
+                                            targetId = stats.list.id,
+                                            listId = stats.list.id,
+                                            title = stats.list.name,
+                                            iconName = stats.list.iconName,
+                                            hasPinLock = hasPin
+                                        )
+                                    },
                                     onDelete = { listToDelete = stats.list },
                                     modifier = Modifier.animateItem()
                                 )
@@ -825,6 +850,16 @@ fun ListsScreen(
                                         onToggleLock = {
                                             pinTargetList = stats.list
                                             pinDialogMode = if (hasPin) PinDialogMode.REMOVE_PIN else PinDialogMode.SET_PIN
+                                        },
+                                        onShare = {
+                                            shareTarget = ShareTargetInfo(
+                                                targetType = ShareTargetType.LIST,
+                                                targetId = stats.list.id,
+                                                listId = stats.list.id,
+                                                title = stats.list.name,
+                                                iconName = stats.list.iconName,
+                                                hasPinLock = hasPin
+                                            )
                                         },
                                         onDelete = { listToDelete = stats.list },
                                         modifier = Modifier.animateItem()
@@ -1408,42 +1443,49 @@ fun ListsScreen(
     }
 
     // PIN Lock / Unlock Dialog
-    if (pinDialogMode != null && pinTargetList != null) {
-        val target = pinTargetList!!
+    val activePinInfo = pinTargetOverride ?: pinTargetList?.let {
+        LockedTargetInfo(isList = true, id = it.id, title = it.name, listId = it.id)
+    }
+    if (pinDialogMode != null && activePinInfo != null) {
         val mode = pinDialogMode!!
         ListPinDialog(
-            listName = target.name,
+            listName = activePinInfo.title,
             mode = mode,
+            targetNoun = if (activePinInfo.isList) "List" else "Folder",
             onDismiss = {
                 pinDialogMode = null
                 pinTargetList = null
+                pinTargetOverride = null
             },
             onConfirm = { pin ->
                 when (mode) {
                     PinDialogMode.SET_PIN -> {
-                        ListRepository.setListPin(target.id, pin)
+                        ListRepository.setListPin(activePinInfo.id, pin)
                         pinDialogMode = null
                         pinTargetList = null
-                        Toast.makeText(context, "'${target.name}' locked with PIN", Toast.LENGTH_SHORT).show()
+                        pinTargetOverride = null
+                        Toast.makeText(context, "'${activePinInfo.title}' locked with PIN", Toast.LENGTH_SHORT).show()
                         true
                     }
                     PinDialogMode.UNLOCK_TEMPORARY -> {
-                        if (ListRepository.verifyPin(target.id, pin)) {
-                            ListRepository.unlockListTemporarily(target.id)
-                            selectedListId = target.id
+                        if (ListRepository.verifyPin(activePinInfo.id, pin)) {
+                            ListRepository.unlockListTemporarily(activePinInfo.id)
+                            selectedListId = activePinInfo.listId
                             pinDialogMode = null
                             pinTargetList = null
+                            pinTargetOverride = null
                             true
                         } else {
                             false
                         }
                     }
                     PinDialogMode.REMOVE_PIN -> {
-                        if (ListRepository.verifyPin(target.id, pin)) {
-                            ListRepository.removeListPin(target.id)
+                        if (ListRepository.verifyPin(activePinInfo.id, pin)) {
+                            ListRepository.removeListPin(activePinInfo.id)
                             pinDialogMode = null
                             pinTargetList = null
-                            Toast.makeText(context, "Protection removed from '${target.name}'", Toast.LENGTH_SHORT).show()
+                            pinTargetOverride = null
+                            Toast.makeText(context, "Protection removed from '${activePinInfo.title}'", Toast.LENGTH_SHORT).show()
                             true
                         } else {
                             false
@@ -1451,6 +1493,13 @@ fun ListsScreen(
                     }
                 }
             }
+        )
+    }
+
+    if (shareTarget != null) {
+        ShareListDialog(
+            target = shareTarget!!,
+            onDismiss = { shareTarget = null }
         )
     }
 }
@@ -1472,6 +1521,7 @@ private fun ListOverviewCard(
     onEdit: () -> Unit,
     onAdjustParent: () -> Unit,
     onToggleLock: () -> Unit = {},
+    onShare: () -> Unit = {},
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1657,6 +1707,15 @@ private fun ListOverviewCard(
                             onClick = {
                                 menuExpanded = false
                                 onToggleLock()
+                            }
+                        )
+
+                        DropdownMenuItem(
+                            text = { Text("Share Link") },
+                            leadingIcon = { Icon(Icons.Default.Share, null, tint = KairoSecondary) },
+                            onClick = {
+                                menuExpanded = false
+                                onShare()
                             }
                         )
 
